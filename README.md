@@ -18,6 +18,8 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 ## Tech
 
 - Next.js App Router.
+- Each section has its own route file: `app/page.js` for landing, `app/diagnostic/page.js`, `app/today/page.js`, `app/circle/page.js`, `app/session/page.js`, `app/board/page.js` and `app/progress/page.js`.
+- `components/StudyPulseApp.js` holds the shared state and screens. Each route file renders its dedicated section.
 - `lib/plan.js` has the plan rules. They are simple and tested.
 - `lib/content.js` has local practice content for sample topics.
 - `app/api/ai` calls Gemini when `GEMINI_API_KEY` is set on the server.

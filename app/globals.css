@@ -218,12 +218,12 @@ header.top{z-index:40}
 /* ---- WhatsApp-style bottom pill nav ---- */
 .bottom-nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));z-index:55;width:min(620px,calc(100vw - 24px));background:rgba(23,23,25,.97);border:1px solid rgba(255,255,255,.08);border-radius:999px;padding:7px;display:grid;grid-template-columns:repeat(5,1fr);box-shadow:0 20px 48px rgba(23,23,25,.32),0 3px 12px rgba(23,23,25,.18);animation:ctaIn .5s .1s cubic-bezier(.2,.7,.2,1) both}
 .bottom-nav-indicator{position:absolute;top:7px;bottom:7px;left:7px;width:calc((100% - 14px)/5);background:var(--lime);border-radius:999px;transform:translateX(calc(var(--active-index,0)*100%));transition:transform .42s cubic-bezier(.2,.7,.2,1)}
-.bottom-nav button{position:relative;z-index:1;border:0;background:transparent;color:#c9c9cf;border-radius:999px;padding:7px 2px 6px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:1px;transition:color .25s ease,transform .18s ease;min-width:0}
-.bottom-nav button i{font-style:normal;font-size:17px;line-height:1.05;font-family:var(--display);font-weight:800}
-.bottom-nav button span{font-size:10px;font-weight:700;letter-spacing:.01em;line-height:1.15}
-.bottom-nav button:hover{color:#fff}
-.bottom-nav button:active{transform:scale(.94)}
-.bottom-nav button.on{color:var(--ink)}
+.bottom-nav a{text-decoration:none;position:relative;z-index:1;border:0;background:transparent;color:#c9c9cf;border-radius:999px;padding:7px 2px 6px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:1px;transition:color .25s ease,transform .18s ease;min-width:0}
+.bottom-nav a i{font-style:normal;font-size:17px;line-height:1.05;font-family:var(--display);font-weight:800}
+.bottom-nav a span{font-size:10px;font-weight:700;letter-spacing:.01em;line-height:1.15}
+.bottom-nav a:hover{color:#fff}
+.bottom-nav a:active{transform:scale(.94)}
+.bottom-nav a.on{color:var(--ink)}
 .floating-cta.above-pill{bottom:calc(96px + env(safe-area-inset-bottom))}
 .app-wrap{padding-bottom:235px}
 @media(min-width:1024px){
@@ -235,18 +235,18 @@ header.top{z-index:40}
 @media(max-width:620px){
   .bottom-nav{width:calc(100vw - 20px);bottom:calc(10px + env(safe-area-inset-bottom));padding:6px}
   .bottom-nav-indicator{top:6px;bottom:6px;left:6px;width:calc((100% - 12px)/5)}
-  .bottom-nav button{padding:6px 1px 5px}
-  .bottom-nav button i{font-size:16px}
-  .bottom-nav button span{font-size:9.5px}
+  .bottom-nav a{padding:6px 1px 5px}
+  .bottom-nav a i{font-size:16px}
+  .bottom-nav a span{font-size:9.5px}
   .floating-cta.above-pill{bottom:calc(88px + env(safe-area-inset-bottom));left:16px;right:16px}
   .app-wrap{padding-bottom:225px}
 }
 @media(prefers-reduced-motion:reduce){.bottom-nav{animation:none}.bottom-nav-indicator{transition:none}}
 .bottom-nav{animation:bottomNavIn .5s .1s cubic-bezier(.2,.7,.2,1) both}
 @keyframes bottomNavIn{from{opacity:0;transform:translate(-50%,22px)}to{opacity:1;transform:translate(-50%,0)}}
-.bottom-nav button,.bottom-nav button.on{background:transparent;box-shadow:none}
+.bottom-nav a,.bottom-nav a.on{background:transparent;box-shadow:none}
 @media(prefers-reduced-motion:reduce){.bottom-nav{animation:none;transform:translateX(-50%)}}
-.bottom-nav button:hover{background:transparent}
+.bottom-nav a:hover{background:transparent}
 
 /* ---- Dashboard restructure: FORMA charcoal / off-white / ash, lime accent only ---- */
 :root{--ash:#ececf0;--ash-2:#e3e3e7}
