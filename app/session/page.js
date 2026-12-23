@@ -1,5 +1,8 @@
 import StudyPulseApp from '../../components/StudyPulseApp.js';
+import SessionPage from '../../components/sections/SessionPage.js';
 
-export default function SessionPage() {
-  return <StudyPulseApp section="session" />;
+// SessionPage: screen code lives in components/sections/SessionPage.js
+// StudyPulseApp is the shared shell (state, bottom pill, drawer).
+export default function Page() {
+  return <StudyPulseApp section="session" Page={SessionPage} />;
 }

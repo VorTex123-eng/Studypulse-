@@ -18,8 +18,8 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 ## Tech
 
 - Next.js App Router.
-- Each section has its own route file: `app/page.js` for landing, `app/diagnostic/page.js`, `app/today/page.js`, `app/circle/page.js`, `app/session/page.js`, `app/board/page.js` and `app/progress/page.js`.
-- `components/StudyPulseApp.js` holds the shared state and screens. Each route file renders its dedicated section.
+- Next.js, so there are no hand written .html files. Each `page.js` below compiles to its own HTML page at its own address.
+- `components/StudyPulseApp.js` is only the shared shell: state, header, side drawer, bottom pill and floating button. No section screen code lives there.
 - `lib/plan.js` has the plan rules. They are simple and tested.
 - `lib/content.js` has local practice content for sample topics.
 - `app/api/ai` calls Gemini when `GEMINI_API_KEY` is set on the server.
@@ -27,6 +27,22 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 - Progress is saved in localStorage. You can export a backup.
 
 The design uses charcoal, off-white, ash and lime. Lime is an accent, not a full background. The bottom pill keeps the main sections near your thumb.
+
+## File map
+
+One file per page. Open the file, see that page.
+
+| Page | Address | Route file | Screen code |
+|---|---|---|---|
+| Landing | `/` | `app/page.js` | `components/sections/LandingPage.js` |
+| Diagnostic | `/diagnostic` | `app/diagnostic/page.js` | `components/sections/DiagnosticPage.js` |
+| Today | `/today` | `app/today/page.js` | `components/sections/TodayPage.js` |
+| Circle | `/circle` | `app/circle/page.js` | `components/sections/CirclePage.js` |
+| Session | `/session` | `app/session/page.js` | `components/sections/SessionPage.js` |
+| Board | `/board` | `app/board/page.js` | `components/sections/BoardPage.js` |
+| Progress | `/progress` | `app/progress/page.js` | `components/sections/ProgressPage.js` |
+
+Shared pieces: `components/StudyPulseApp.js` (shell and state), `components/controls.js` (segmented and stepper inputs), `components/MaterialField.js` (notes box), `app/globals.css` (all styling), `lib/` (plan rules, content, state, material reading), `app/api/` (circle and AI routes).
 
 ## Limits
 

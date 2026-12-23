@@ -1,5 +1,8 @@
 import StudyPulseApp from '../../components/StudyPulseApp.js';
+import ProgressPage from '../../components/sections/ProgressPage.js';
 
-export default function ProgressPage() {
-  return <StudyPulseApp section="progress" />;
+// ProgressPage: screen code lives in components/sections/ProgressPage.js
+// StudyPulseApp is the shared shell (state, bottom pill, drawer).
+export default function Page() {
+  return <StudyPulseApp section="progress" Page={ProgressPage} />;
 }

@@ -1,5 +1,8 @@
 import StudyPulseApp from '../../components/StudyPulseApp.js';
+import CirclePage from '../../components/sections/CirclePage.js';
 
-export default function CirclePage() {
-  return <StudyPulseApp section="circle" />;
+// CirclePage: screen code lives in components/sections/CirclePage.js
+// StudyPulseApp is the shared shell (state, bottom pill, drawer).
+export default function Page() {
+  return <StudyPulseApp section="circle" Page={CirclePage} />;
 }

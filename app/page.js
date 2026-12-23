@@ -1,5 +1,8 @@
 import StudyPulseApp from '../components/StudyPulseApp.js';
+import LandingPage from '../components/sections/LandingPage.js';
 
-export default function LandingPage() {
-  return <StudyPulseApp section="landing" />;
+// LandingPage: screen code lives in components/sections/LandingPage.js
+// StudyPulseApp is the shared shell (state, bottom pill, drawer).
+export default function Page() {
+  return <StudyPulseApp section="landing" Page={LandingPage} />;
 }
