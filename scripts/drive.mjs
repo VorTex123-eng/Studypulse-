@@ -23,7 +23,7 @@ try {
   let body = await page.locator('body').innerText();
   ok('welcome screen, 3 steps, sign in options', /welcome to studypulse/i.test(body) && body.includes('Tell us your reality') && body.includes('Continue with local profile') && body.includes('Continue as guest'));
   ok('no hardcoded demo users by default', !/\bAda\b/.test(body) && !/\bTunde\b/.test(body) && !/\bZainab\b/.test(body) && /members yet/i.test(body));
-  ok('local profile honesty, no fake password auth', body.includes('not password authentication'));
+  ok('copy cleanup: no meta explanations or em dashes on welcome', !body.includes('Secondary actions') && !body.includes('Main sections') && !body.includes('No fake dashboard') && !body.includes('—'));
   await page.screenshot({ path: '/tmp/sp-welcome.png', fullPage: true });
   // sign in local profile
   await page.getByPlaceholder('e.g. Eghosa').fill('Test Student');
@@ -39,10 +39,16 @@ try {
   await page.getByRole('button', { name: '5', exact: true }).click();
   await page.getByRole('button', { name: '5√2', exact: true }).click();
   ok('diagnostic score 3/3', (await page.locator('body').innerText()).includes('3/3'));
-  await page.getByPlaceholder(/Paste your lecture notes/).fill('MTH 101 past question: integrate x sin x by parts. Show every step.');
+  ok('modern segmented controls, no native range sliders', await page.locator('input[type=range]').count() === 0 && await page.locator('.segmented').count() >= 3 && await page.locator('.pill-stepper').count() === 2);
+  await page.getByRole('button', { name: 'Energy: Full' }).click();
+  await page.getByRole('button', { name: 'Stress: Calm' }).click();
+  await page.getByRole('button', { name: 'Sleep last night: 8h' }).click();
+  await page.getByRole('button', { name: 'Increase Time available' }).click();
+  ok('segmented and stepper controls update with aria-pressed', await page.getByRole('button', { name: 'Energy: Full' }).getAttribute('aria-pressed') === 'true' && await page.getByRole('button', { name: 'Stress: Calm' }).getAttribute('aria-pressed') === 'true' && await page.getByRole('button', { name: 'Sleep last night: 8h' }).getAttribute('aria-pressed') === 'true');
+  await page.getByPlaceholder(/Paste your notes/).fill('MTH 101 past question: integrate x sin x by parts. Show every step.');
   await wait(250);
   body = await page.locator('body').innerText();
-  ok('material paste saved locally, LLM tomorrow label', body.includes('words saved locally') && body.includes('Tomorrow the backend LLM'));
+  ok('material paste saved, short copy', body.includes('words') && !body.includes('Design stage') && !body.includes('Tomorrow the backend'));
   await page.locator('.floating-cta').click(); // Build my plan, thumb CTA
   await wait(400);
   body = await page.locator('body').innerText();
@@ -55,7 +61,7 @@ try {
   ok('empty circle waiting for peers, room code shown', body.includes('Waiting for peers') && body.includes('Copy invite') && !/\bAda\b/.test(body));
   ok('only you in circle', body.includes('Test Student (you)'));
   ok('dashboard greeting + reality strip + focus', /Good (morning|afternoon|evening), Test/.test(body) && body.includes('One focus today') && /energy/i.test(body) && /sleep/i.test(body) && /stress/i.test(body));
-  ok('pulse hero + adaptive plan + daily summary honest empty', /circle pulse/i.test(body) && /adaptive plan/i.test(body) && /daily summary/i.test(body) && body.includes('Nothing finished yet'));
+  ok('pulse hero + adaptive plan + daily summary honest empty', /circle pulse/i.test(body) && /adaptive plan/i.test(body) && /daily summary/i.test(body) && body.includes('No finished sessions yet'));
   await page.screenshot({ path: '/tmp/sp-dashboard.png', fullPage: true });
   await page.locator('.bottom-nav button', { hasText: 'Today' }).click();
   await wait(600);
@@ -88,7 +94,7 @@ try {
   // progress empty before session
   await navViaDrawer('Progress');
   body = await page.locator('body').innerText();
-  ok('progress empty, no fake streak/chart', /no sessions yet/i.test(body) && body.includes('No chart yet'));
+  ok('progress empty, no fake streak/chart', /no sessions yet/i.test(body) && body.includes('your chart will show here'));
   // session
   await navViaDrawer('Circle');
   ok('floating CTA is Start session together on circle', (await page.locator('.floating-cta').innerText()).includes('Start session together'));
@@ -98,7 +104,7 @@ try {
   await wait(1500);
   body = await page.locator('body').innerText();
   ok('session timer running', /00:5\d/.test(body));
-  ok('explain loaded with mode label', body.includes('Integration by parts trades') && body.includes('Local explanation'));
+  ok('explain loaded with mode label', body.includes('Integration by parts trades') && body.includes('Explanation'));
   await page.screenshot({ path: '/tmp/sp-session.png', fullPage: true });
   await page.getByRole('button', { name: '−x cos x + sin x + C', exact: true }).click();
   await wait(300);
@@ -147,7 +153,11 @@ try {
   const diagNav = await mp.locator('.bottom-nav').boundingBox();
   const diagLabels = await mp.locator('.bottom-nav button span').allInnerTexts();
   ok('mobile diagnostic: bottom pill visible 5 destinations, compact CTA above with gap', await mp.locator('.bottom-nav').isVisible() && diagLabels.join(',') === 'Today,Circle,Session,Board,Progress' && diagCta && diagNav && diagCta.height <= 64 && diagCta.width < 412 - 28 && diagNav.y - (diagCta.y + diagCta.height) >= 10 && diagNav.y + diagNav.height <= 850);
+  await mp.locator('.pill-stepper').first().scrollIntoViewIfNeeded();
+  await wait(350);
+  ok('mobile constraints use segmented and pill steppers', await mp.locator('input[type=range]').count() === 0 && await mp.locator('.segmented').count() >= 3 && await mp.locator('.pill-stepper').count() === 2);
   await mp.screenshot({ path: '/tmp/sp-mobile-diagnostic.png' });
+  await mp.screenshot({ path: '/tmp/sp-mobile-constraints.png' });
   await mp.getByPlaceholder('e.g. MTH 101').fill('MTH 101');
   await mp.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Integration by parts notes from my own material for revision.') });
   await wait(500);

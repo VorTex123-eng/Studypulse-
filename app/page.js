@@ -8,6 +8,59 @@ import { materialStats, extractPdfText } from '../lib/material.js';
 const KEY = 'studypulse-v2';
 const OLD_KEY = 'studypulse-v1';
 
+
+const SCALE_LABELS = {
+  confidence: ['Very low', 'Low', 'Okay', 'Good', 'Strong'],
+  energy: ['Drained', 'Low', 'Okay', 'Good', 'Full'],
+  stress: ['Calm', 'Light', 'Okay', 'High', 'Heavy'],
+};
+function SegmentedControl({ label, value, labels, onChange }) {
+  return (
+    <div className="control-block">
+      <div className="control-head"><span>{label}</span><b>{labels[value - 1]}</b></div>
+      <div className="segmented" role="group" aria-label={label}>
+        {labels.map((text, i) => {
+          const n = i + 1;
+          return (
+            <button key={text} type="button" className={`${n <= value ? 'filled' : ''} ${n === value ? 'selected' : ''}`}
+              aria-pressed={n === value} aria-label={`${label}: ${text}`} onClick={() => onChange(n)}>
+              <span>{n}</span><small>{text}</small>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+function PillStepper({ label, value, unit, min, max, step, presets, onChange }) {
+  const clean = n => Math.round(Math.min(max, Math.max(min, n)) * 10) / 10;
+  const shown = Number.isInteger(value) ? value : value.toFixed(1);
+  return (
+    <div className="control-block">
+      <div className="control-head"><span>{label}</span><b>{shown}{unit}</b></div>
+      <div className="pill-stepper" role="group" aria-label={label}>
+        <button type="button" aria-label={`Decrease ${label}`} disabled={value <= min} onClick={() => onChange(clean(value - step))}>−</button>
+        <div className="stepper-presets">
+          {presets.map(n => (
+            <button key={n} type="button" className={value === n ? 'selected' : ''} aria-pressed={value === n}
+              aria-label={`${label}: ${n}${unit}`} onClick={() => onChange(n)}>{n}{unit}</button>
+          ))}
+        </div>
+        <button type="button" aria-label={`Increase ${label}`} disabled={value >= max} onClick={() => onChange(clean(value + step))}>+</button>
+      </div>
+    </div>
+  );
+}
+function ConstraintControls({ s, up, includeConfidence = false, topic = '' }) {
+  return <>
+    {includeConfidence && <SegmentedControl label={`Confidence${topic ? ` on ${topic}` : ''}`} value={s.confidence} labels={SCALE_LABELS.confidence} onChange={v => up({ confidence: v })} />}
+    <SegmentedControl label="Energy" value={s.energy} labels={SCALE_LABELS.energy} onChange={v => up({ energy: v })} />
+    <PillStepper label="Sleep last night" value={s.sleep} unit="h" min={0} max={12} step={0.5} presets={[4, 6, 7, 8, 10]} onChange={v => up({ sleep: v })} />
+    <SegmentedControl label="Stress" value={s.stress} labels={SCALE_LABELS.stress} onChange={v => up({ stress: v })} />
+    <PillStepper label="Time available" value={s.timeAvailable} unit=" min" min={10} max={90} step={5} presets={[15, 25, 40, 60, 90]} onChange={v => up({ timeAvailable: v })} />
+  </>;
+}
+
 export default function Page() {
   const [s, setS] = useState(freshState);
   const [tab, setTab] = useState('today');
@@ -207,12 +260,12 @@ export default function Page() {
     try {
       const r = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ topic, style: s.style }) });
       const d = await r.json();
-      if (d.mode === 'gemini' && d.text) { setExplain(d.text); setExplainMode('AI explanation (Gemini)'); return; }
+      if (d.mode === 'gemini' && d.text) { setExplain(d.text); setExplainMode('AI explanation'); return; }
       setExplain(explainLocal(topic, s.style));
-      setExplainMode('Local explanation template (no AI key configured)');
+      setExplainMode('Explanation');
     } catch {
       setExplain(explainLocal(topic, s.style));
-      setExplainMode('Local explanation template (offline fallback)');
+      setExplainMode('Explanation');
     }
   }
   function nextQuestion(diff, seen) { setQuestion(questionLocal(topic, diff, seen)); setPicked(null); }
@@ -284,19 +337,18 @@ export default function Page() {
             <div><b>{s.profile.name}</b><span>{s.profile.guest ? 'Guest student' : (s.profile.email || 'Local profile')}</span>
             {s.circleCode && <span>Circle {s.circleCode}</span>}</div>
           </div>
-        ) : <p className="drawer-note">Nobody is here yet. Sign in, tell us your reality, create your first circle.</p>}
-        <p className="drawer-note">Main sections live in the bottom pill. This menu holds profile and secondary actions only.</p>
+        ) : <p className="drawer-note">Sign in to start.</p>}
         <div className="drawer-actions">
           <div className="drawer-label">Actions</div>
           {s.profile && s.onboarded && <button onClick={() => { setNavOpen(false); startSession(true); }}>Short session (60s)</button>}
           {s.profile && <button onClick={() => { setNavOpen(false); exportBackup(); }}>Export backup</button>}
           {demoMode
             ? <a href={typeof window !== 'undefined' ? window.location.pathname : '/'}>Exit demo mode</a>
-            : <a href="?demo=true">Open explicit demo mode</a>}
+            : <a href="?demo=true">Demo mode</a>}
           {s.profile && <button onClick={signOut}>Sign out</button>}
           <button className="danger" onClick={resetAll}>Reset profile &amp; all data</button>
         </div>
-        <p className="drawer-foot">Adaptive learning + peer accountability.<br />Energy, attention and isolation count.</p>
+        <p className="drawer-foot">Study with people. Finish more.</p>
       </aside>
       <nav className="bottom-nav" aria-label="Primary" style={{ '--active-index': s.profile && s.onboarded ? Math.max(0, NAV.findIndex(([id]) => id === tab)) : 0 }}>
         <span className="bottom-nav-indicator" aria-hidden="true" />
@@ -358,19 +410,19 @@ export default function Page() {
       let text = '';
       if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
         text = await extractPdfText(await file.arrayBuffer());
-        if (!text) { setMaterialMsg('No readable text found in that PDF. Scanned/image PDFs need OCR, not in V1 — paste the text instead.'); return; }
+        if (!text) { setMaterialMsg('I could not read that PDF. Paste the text instead.'); return; }
       } else {
         text = await file.text();
       }
       up({ materialText: text.slice(0, 60000), materialName: file.name, materialSource: 'upload' });
-      setMaterialMsg(`Saved ${file.name} on this device (${materialStats(text).words} words). Tomorrow the LLM processes it.`);
+      setMaterialMsg(`Saved ${file.name}. ${materialStats(text).words} words.`);
     } catch { setMaterialMsg('Could not read that file. Paste the text instead.'); }
   }
   function renderMaterialField() {
     return (
       <div className="material-field">
-        <label>Your material — notes or past questions</label>
-        <textarea rows="5" placeholder="Paste your lecture notes, past questions, or the exact pages you are revising. StudyPulse does not hardcode courses — you bring the material, the AI works on yours."
+        <label>Notes or past questions</label>
+        <textarea rows="5" placeholder="Paste your notes or past questions here."
           value={s.materialText} onChange={e => { up({ materialText: e.target.value, materialSource: 'paste' }); setMaterialMsg(''); }} />
         <div className="material-row">
           <label className="file-btn">Upload text / PDF
@@ -378,10 +430,9 @@ export default function Page() {
               onChange={e => handleMaterialFile(e.target.files?.[0])} />
           </label>
           <span className="muted small">
-            {matStats.words ? `${matStats.words} words saved locally${s.materialName ? ` · ${s.materialName}` : ''}` : 'Nothing saved yet'}
+            {matStats.words ? `${matStats.words} words${s.materialName ? ` · ${s.materialName}` : ''}` : 'No material yet'}
           </span>
         </div>
-        <p className="muted small">Design stage today: stored on this device only. Tomorrow the backend LLM receives this with your diagnostic and builds explanations and practice from your own material.</p>
         {materialMsg && <p className="material-msg" role="status">{materialMsg}</p>}
       </div>
     );
@@ -407,12 +458,12 @@ export default function Page() {
               <div>
                 <div className="kicker">Welcome to StudyPulse</div>
                 <h1>Study alone is easy to quit.<br /><span className="hl">Finish in a circle.</span></h1>
-                <p className="lede">Nobody is here yet, and that is exactly where every circle starts. Three steps and you are studying with people who will notice if you disappear.</p>
+                <p className="lede">Pick a topic. Invite a few classmates. Study together and finish.</p>
                 <svg className="ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" stroke="#171719" /></svg>
                 <ol className="steps">
-                  <li><b>1 · Tell us your reality.</b> Course, topic, energy, sleep, stress, time. Ninety seconds.</li>
-                  <li><b>2 · Create or join a circle.</b> Get a room code, invite 2–4 classmates. Start together.</li>
-                  <li><b>3 · Finish the session.</b> Explain, practice, reflect. Your circle sees your pulse.</li>
+                  <li><b>1. Tell us your reality.</b> Course, topic, energy and time.</li>
+                  <li><b>2. Create or join a circle.</b> Share the code with 2 to 4 classmates.</li>
+                  <li><b>3. Finish the session.</b> Learn, practise, reflect.</li>
                 </ol>
               </div>
               <div className="pulse-stage" role="img" aria-label="Empty circle waiting for its first members">
@@ -424,26 +475,24 @@ export default function Page() {
           </div>
           <section id="signin">
             <div className="section-no">START HERE</div><h2 className="mega">Sign in</h2>
-            <p className="sub">Local profile only for this build: your name and email stay on this device, no password, no account server. Guest works too.</p>
             <div className="grid">
               <form className="card" onSubmit={signInLocal}>
                 <h3>Continue with name &amp; email</h3>
                 <label>Your name</label>
                 <input placeholder="e.g. Eghosa" value={signin.name} onChange={e => setSignin({ ...signin, name: e.target.value })} required />
-                <label>Email (optional, stored locally)</label>
+                <label>Email (optional)</label>
                 <input type="email" placeholder="you@university.edu" value={signin.email} onChange={e => setSignin({ ...signin, email: e.target.value })} />
                 <button className="btn lime" type="submit">Continue with local profile</button>
-                <p className="muted small">This is not password authentication. It labels your circle presence and saves your progress on this device.</p>
               </form>
               <div className="card dark">
                 <h3>Just looking?</h3>
-                <p>Continue as guest and set up your first circle in two minutes. You can add your name later by resetting the profile.</p>
+                <p>Start now. Add your name later if you want.</p>
                 <button className="btn lime" onClick={signInGuest}>Continue as guest</button>
-                <p className="small" style={{ color: '#bdbdc4' }}>Judges: <a href="?demo=true" style={{ color: '#d7fb6e' }}>open explicit demo mode</a> with labelled demo peers. The real app starts empty.</p>
+                <p className="small" style={{ color: '#bdbdc4' }}><a href="?demo=true" style={{ color: '#d7fb6e' }}>Demo mode</a></p>
               </div>
             </div>
           </section>
-          <footer>StudyPulse · Adaptive learning + peer accountability · AI tools used for planning, code assistance and review.</footer>
+          <footer>StudyPulse</footer>
         </div>
       </>
     );
@@ -460,10 +509,10 @@ export default function Page() {
           <div className="hero" style={{ paddingBottom: 28 }}>
             <div className="kicker">Welcome, {s.profile.name.split(' ')[0]}</div>
             <h1>First, your <span className="hl">reality.</span></h1>
-            <p className="lede">No fake dashboard, no strangers already here. Tell StudyPulse what you are studying and how today actually feels. Then create your first circle.</p>
+            <p className="lede">Tell us what you are studying and how today feels. Then create your circle.</p>
           </div>
           <section id="onboard-diagnose">
-            <div className="section-no">STEP 1 — DIAGNOSE</div><h2 className="mega">Fast diagnostic</h2>
+            <div className="section-no">STEP 1. DIAGNOSE</div><h2 className="mega">Fast diagnostic</h2>
             <div className="grid">
               <div className="card">
                 <label>Course</label>
@@ -497,20 +546,11 @@ export default function Page() {
                   </div>
                 ))}
                 <p className="muted small">Diagnostic score: {diagScore}/{DIAGNOSTIC.length}</p>
-                <label>Confidence on {topic || 'your topic'}: {s.confidence}/5</label>
-                <input type="range" min="1" max="5" value={s.confidence} onChange={e => up({ confidence: +e.target.value })} />
+                <SegmentedControl label={`Confidence on ${topic || 'your topic'}`} value={s.confidence} labels={SCALE_LABELS.confidence} onChange={v => up({ confidence: v })} />
               </div>
               <div className="card">
-                <h3>Your actual constraints</h3>
-                <label>Energy: {s.energy}/5</label>
-                <input type="range" min="1" max="5" value={s.energy} onChange={e => up({ energy: +e.target.value })} />
-                <label>Sleep last night: {s.sleep}h</label>
-                <input type="range" min="0" max="12" value={s.sleep} onChange={e => up({ sleep: +e.target.value })} />
-                <label>Stress: {s.stress}/5</label>
-                <input type="range" min="1" max="5" value={s.stress} onChange={e => up({ stress: +e.target.value })} />
-                <label>Time available: {s.timeAvailable} min</label>
-                <input type="range" min="10" max="90" step="5" value={s.timeAvailable} onChange={e => up({ timeAvailable: +e.target.value })} />
-                <p className="muted small">{!s.course.trim() || !topic ? 'Add your course and topic, then use Build my plan below.' : 'Ready. Use Build my plan below — it stays near your thumb.'}</p>
+                <h3>How today feels</h3>
+                <ConstraintControls s={s} up={up} />
               </div>
             </div>
             <div className="card material-card" style={{ marginTop: 16 }}>
@@ -528,13 +568,13 @@ export default function Page() {
             )}
           </section>
           <section id="onboard-circle">
-            <div className="section-no">STEP 2 — CIRCLE</div><h2 className="mega">Create your first circle</h2>
-            <p className="sub">Your circle starts empty. You get a room code; classmates who open StudyPulse and enter it appear here for real.</p>
+            <div className="section-no">STEP 2. CIRCLE</div><h2 className="mega">Create your first circle</h2>
+            <p className="sub">Get a room code and share it with your classmates.</p>
             <div className="grid">
               <div className="card lime">
                 <h3>New circle</h3>
-                <p>Start one for {s.course || 'your course'} · {topic || 'your topic'}. Invite 2–4 people.</p>
-                <p className="muted small">{s.plan ? 'Ready. Use Create my circle below to get your room code.' : 'Build your plan above first.'}</p>
+                <p>Start one for {s.course || 'your course'}, {topic || 'your topic'}. Invite 2 to 4 people.</p>
+                <p className="muted small">{s.plan ? 'Ready when you are.' : 'Build your plan first.'}</p>
               </div>
               <div className="card">
                 <h3>Join with a code</h3>
@@ -544,7 +584,7 @@ export default function Page() {
               </div>
             </div>
           </section>
-          <footer>Secondary actions live in the side menu — tap ☰ any time.</footer>
+          <footer>StudyPulse</footer>
         </div>
       </>
     );
@@ -569,7 +609,7 @@ export default function Page() {
     <>
       {renderChrome(primary)}
       <div className="wrap app-wrap" key={tab}>
-        {demoMode && <div className="demo-banner">Demo mode: labelled demo peers and sample resources. <a href={typeof window !== 'undefined' ? window.location.pathname : '/'}>Exit demo, open the real empty app</a></div>}
+        {demoMode && <div className="demo-banner">Demo mode. <a href={typeof window !== 'undefined' ? window.location.pathname : '/'}>Exit demo</a></div>}
 
         {/* ---- Restructured dashboard: greeting, reality, pulse, plan ---- */}
         <div className="dash-head">
@@ -598,7 +638,7 @@ export default function Page() {
                 <div className="pulse-headline">{allMembers.length ? `${pulse}%` : '0 members'}</div>
                 <p className="small" style={{ color: '#c9c9cf' }}>
                   {allMembers.length === 0 ? 'Nobody here yet. Share your room code and start together.'
-                    : peerCount === 0 ? 'Just you so far. Share your room code — peers appear the moment they join.'
+                    : peerCount === 0 ? 'Just you so far. Share your code.'
                     : `${allMembers.filter(m => m.progress >= 100).length}/${allMembers.length} finished · average progress`}
                 </p>
                 {s.circleCode && <span className="pill lime">Code {s.circleCode}</span>}
@@ -631,19 +671,19 @@ export default function Page() {
               <div className="card empty-card plan-card">
                 <div className="kicker">Adaptive plan</div>
                 <h3>No plan yet</h3>
-                <p className="muted">Set today&apos;s reality below and build a session your actual day can carry.</p>
+                <p className="muted">Build a session that fits today.</p>
               </div>
             )}
             <div className="card summary-card">
               <div className="kicker">Daily summary</div>
               {summary.sessions === 0 ? (
-                <p className="muted" style={{ margin: '10px 0 0' }}>Nothing finished yet — honest empty. Your first completed session starts the summary, streak and gap closure.</p>
+                <p className="muted" style={{ margin: '10px 0 0' }}>No finished sessions yet.</p>
               ) : (
                 <div className="summary-stats">
                   <div><b>{todaySessions.length}</b><span>sessions today</span></div>
                   <div><b>{todayMinutes}m</b><span>studied today</span></div>
                   <div><b>{summary.streak}</b><span>day streak</span></div>
-                  <div><b>{scoreAfter != null ? `${scoreAfter}%` : '—'}</b><span>latest practice</span></div>
+                  <div><b>{scoreAfter != null ? `${scoreAfter}%` : 'Not yet'}</b><span>latest practice</span></div>
                 </div>
               )}
             </div>
@@ -652,8 +692,8 @@ export default function Page() {
 
         {tab === 'today' && (
           <section>
-            <div className="section-no">01 — TODAY</div><h2 className="mega">Reality, gaps, circle</h2>
-            <p className="sub">Update energy, sleep, stress and time. The plan adapts to the day you actually have — not a fantasy timetable.</p>
+            <div className="section-no">01. TODAY</div><h2 className="mega">Reality, gaps, circle</h2>
+            <p className="sub">Update how today feels. We will adjust the plan.</p>
             <div className="grid">
               <div className="card">
                 <label>Course</label>
@@ -672,19 +712,11 @@ export default function Page() {
                   <option value="step-by-step">Step by step</option>
                   <option value="visual">Visual picture</option>
                 </select>
-                <label>Confidence: {s.confidence}/5</label>
-                <input type="range" min="1" max="5" value={s.confidence} onChange={e => up({ confidence: +e.target.value })} />
+                <SegmentedControl label="Confidence" value={s.confidence} labels={SCALE_LABELS.confidence} onChange={v => up({ confidence: v })} />
               </div>
               <div className="card">
-                <h3>Constraints today</h3>
-                <label>Energy: {s.energy}/5</label>
-                <input type="range" min="1" max="5" value={s.energy} onChange={e => up({ energy: +e.target.value })} />
-                <label>Sleep last night: {s.sleep}h</label>
-                <input type="range" min="0" max="12" value={s.sleep} onChange={e => up({ sleep: +e.target.value })} />
-                <label>Stress: {s.stress}/5</label>
-                <input type="range" min="1" max="5" value={s.stress} onChange={e => up({ stress: +e.target.value })} />
-                <label>Time available: {s.timeAvailable} min</label>
-                <input type="range" min="10" max="90" step="5" value={s.timeAvailable} onChange={e => up({ timeAvailable: +e.target.value })} />
+                <h3>How today feels</h3>
+                <ConstraintControls s={s} up={up} />
                 <button className="btn lime" onClick={makePlan}>Rebuild my plan</button>
               </div>
               {s.plan ? (
@@ -700,7 +732,7 @@ export default function Page() {
               )}
               <div className="card gap-card">
                 <h3>Where the gap is</h3>
-                <p className="muted small">Bigger bar, bigger gap to close. Only your real answers count.</p>
+                <p className="muted small">Bigger bar, bigger gap.</p>
                 {gapBars.map(g => (
                   <div className="gap-row" key={g.label}>
                     <div className="gap-head"><b>{g.label}</b><span>{g.value != null ? `${g.value}%` : 'not measured'}</span></div>
@@ -733,12 +765,12 @@ export default function Page() {
 
         {tab === 'circle' && (
           <section>
-            <div className="section-no">02 — CIRCLE</div><h2 className="mega">Accountability circle</h2>
-            <p className="sub">2–5 students, same topic, start together. Only real people who enter your room code appear here{demoMode ? ', plus labelled demo peers in demo mode' : ''}.</p>
+            <div className="section-no">02. CIRCLE</div><h2 className="mega">Accountability circle</h2>
+            <p className="sub">2 to 5 students. Same topic. Start together.</p>
             <div className="grid">
               <div className="card">
                 {s.joined && s.circleCode ? <>
-                  <label>Your room code — share it</label>
+                  <label>Room code</label>
                   <div className="room-code">{s.circleCode}</div>
                   <button className="btn lime" onClick={async () => {
                     const text = `Join my StudyPulse circle for ${s.course} ${topic}. Room code: ${s.circleCode}`;
@@ -747,7 +779,7 @@ export default function Page() {
                   {typeof navigator !== 'undefined' && navigator.share && (
                     <button className="btn ghost" onClick={() => navigator.share({ title: 'StudyPulse circle', text: `Join my StudyPulse circle. Room code: ${s.circleCode}`, url: window.location.href }).catch(() => {})}>Share invite</button>
                   )}
-                  <p><span className="dot" />You are in. {peerCount === 0 ? 'Waiting for peers — nobody else has joined yet.' : `${peerCount} peer${peerCount === 1 ? '' : 's'} here.`}</p>
+                  <p><span className="dot" />You are in. {peerCount === 0 ? 'Waiting for peers.' : `${peerCount} peer${peerCount === 1 ? '' : 's'} here.`}</p>
                 </> : <>
                   <h3>No circle yet</h3>
                   <p className="muted">Create one and invite classmates, or join with their code.</p>
@@ -758,7 +790,6 @@ export default function Page() {
                 </>}
                 <label>Check-in message</label>
                 <input placeholder="In. Phone on silent, 25 minutes." value={s.checkin} onChange={e => up({ checkin: e.target.value })} />
-                <p className="muted small">Start from the floating button below. Short 60-second session lives in the side menu.</p>
               </div>
               <div className="card">
                 <h3>Who is here</h3>
@@ -775,7 +806,7 @@ export default function Page() {
                     </div>
                   </div>
                 ))}
-                {s.joined && peerCount === 0 && <p className="muted small">Waiting for peers. Share code <b>{s.circleCode}</b> — they appear here the moment they join.</p>}
+                {s.joined && peerCount === 0 && <p className="muted small">Share code <b>{s.circleCode}</b> to invite people.</p>}
               </div>
               <div className="card">
                 <h3>Circle check-ins</h3>
@@ -793,8 +824,8 @@ export default function Page() {
 
         {tab === 'session' && (
           <section>
-            <div className="section-no">03 — SESSION</div><h2 className="mega">Micro-session</h2>
-            <p className="sub">Explain → Practice → Reflect. Difficulty adapts to your answers. Your circle can see your progress pulse.</p>
+            <div className="section-no">03. SESSION</div><h2 className="mega">Micro-session</h2>
+            <p className="sub">Learn. Practise. Reflect.</p>
             <div className="grid">
               <div className="card dark">
                 <div className="kicker" style={{ color: '#bdbdc4' }}>{topic || 'Your topic'} · {s.plan?.intensity || 'short'} intensity</div>
@@ -807,10 +838,9 @@ export default function Page() {
                   <div className="timer">{timer ? mmss : '00:00'}</div>
                 </div>
                 <div className="bar limebar"><i style={{ width: `${myProgress}%` }} /></div>
-                <p className="small">{allMembers.length ? `Circle: ${allMembers.filter(m => m.progress >= 100).length}/${allMembers.length} finished · you ${myProgress}%` : 'Solo for now — invite peers from the Circle tab.'}</p>
+                <p className="small">{allMembers.length ? `Circle: ${allMembers.filter(m => m.progress >= 100).length}/${allMembers.length} finished · you ${myProgress}%` : 'Solo for now.'}</p>
                 {timer && timer.pausedLeft == null && <button className="btn lime" onClick={() => setTimer({ ...timer, pausedLeft: rem })}>Pause</button>}
                 {timer && timer.pausedLeft != null && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
-                {!timer && <p className="small">Start from the floating button below — near your thumb, like Studypath.</p>}
                 {s.plan?.recovery && <p className="small">After: {s.plan.recovery.minutes} min recovery. {s.plan.recovery.suggestion}</p>}
               </div>
               <div className="card">
@@ -836,8 +866,8 @@ export default function Page() {
                 <textarea rows="3" placeholder="The part I still cannot explain without notes…" value={s.fuzzy} onChange={e => up({ fuzzy: e.target.value })} />
                 <label>One line you will remember</label>
                 <textarea rows="2" placeholder="The rule in my own words…" value={s.reflection} onChange={e => up({ reflection: e.target.value })} />
-                <p className="muted small">Your fuzzy point feeds your next plan focus. Honest beats impressive.</p>
-                <p className="muted small">{sessionActive ? 'Finish from the floating button below to save this reflection.' : 'Start a session first — progress only counts real sessions.'}</p>
+                <p className="muted small">We will use this in your next session.</p>
+                <p className="muted small">{sessionActive ? 'Finish when you are ready.' : 'Start a session first.'}</p>
               </div>
             </div>
           </section>
@@ -845,13 +875,12 @@ export default function Page() {
 
         {tab === 'board' && (
           <section>
-            <div className="section-no">04 — BOARD</div><h2 className="mega">Circle resource board</h2>
-            <p className="sub">Past questions, concise notes, common pitfalls. Say what you are stuck on; circle members see it.</p>
+            <div className="section-no">04. BOARD</div><h2 className="mega">Circle resource board</h2>
+            <p className="sub">Share past questions, notes and common mistakes.</p>
             <div className="grid" id="board-add">
               <div className="card">
                 <label>I am stuck on</label>
                 <input placeholder="The exact point where I got stuck" value={stuck} onChange={e => setStuck(e.target.value)} />
-                <p className="muted small">Type where you are stuck, then Ask the circle below.</p>
                 <label>Add resource</label>
                 <select value={resKind} onChange={e => setResKind(e.target.value)}>
                   <option value="past-question">Past question</option>
@@ -859,13 +888,12 @@ export default function Page() {
                   <option value="pitfall">Common pitfall</option>
                 </select>
                 <input id="resource-title" style={{ marginTop: 10 }} placeholder="Title / question text" value={resTitle} onChange={e => setResTitle(e.target.value)} />
-                <p className="muted small">Add it with the floating button below.</p>
               </div>
               <div className="card" style={{ gridColumn: 'span 2' }}>
                 {resources.length === 0 && (
                   <div className="empty-card">
                     <h3>Board is empty</h3>
-                    <p className="muted">Add the first past question, note or pitfall for {topic || 'your topic'}. Your circle will thank you.</p>
+                    <p className="muted">Add the first one for {topic || 'your topic'}.</p>
                   </div>
                 )}
                 {resources.map(r => (
@@ -883,32 +911,32 @@ export default function Page() {
 
         {tab === 'progress' && (
           <section>
-            <div className="section-no">05 — PROGRESS</div><h2 className="mega">Progress that respects the human</h2>
-            <p className="sub">Only sessions you actually finish count here. Nothing is pre-filled.</p>
+            <div className="section-no">05. PROGRESS</div><h2 className="mega">Progress that respects the human</h2>
+            <p className="sub">Your finished sessions show here.</p>
             {summary.sessions === 0 ? (
               <div className="result-hero" style={{ marginBottom: 16 }}>
                 <div className="kicker">No sessions yet</div>
                 <div className="big">Your first<br />finish starts here.</div>
-                <p style={{ fontSize: 18, maxWidth: 560 }}>Complete one micro-session with your circle and this page becomes your streak, gap closure and energy trend.</p>
+                <p style={{ fontSize: 18, maxWidth: 560 }}>Finish one session and your progress will show here.</p>
               </div>
             ) : (
               <div className="result-hero" style={{ marginBottom: 16 }}>
                 <div className="kicker">Your result so far</div>
                 <div className="big">{summary.sessions} session{summary.sessions === 1 ? '' : 's'}.<br />{summary.streak}-day streak.</div>
-                <p style={{ fontSize: 18, maxWidth: 560 }}>You did not study harder. You studied with people, at an intensity your actual day could carry.</p>
+                <p style={{ fontSize: 18, maxWidth: 560 }}>Small sessions. Real people. Steady progress.</p>
               </div>
             )}
             <div className="grid">
               <div className="card lime"><div className="big">{summary.sessions}</div><p>Sessions completed</p></div>
               <div className="card"><div className="big">{summary.streak}</div><p>Day streak with your circle</p></div>
               <div className="card">
-                <div className="big">{scoreAfter != null && s.scoreBefore != null ? `${gapClosure(s.scoreBefore, scoreAfter)}%` : '—'}</div>
-                <p>Gap closure{scoreAfter != null && s.scoreBefore != null ? ` (${s.scoreBefore}% diagnostic → ${scoreAfter}% latest practice)` : ' — finish a session with practice to measure'}</p>
+                <div className="big">{scoreAfter != null && s.scoreBefore != null ? `${gapClosure(s.scoreBefore, scoreAfter)}%` : 'Not yet'}</div>
+                <p>Gap closure{scoreAfter != null && s.scoreBefore != null ? ` (${s.scoreBefore}% at first, ${scoreAfter}% latest)` : '. Finish a session to measure it.'}</p>
               </div>
               <div className="card">
                 <h3>Energy vs stress</h3>
                 {chartData.length === 0 ? (
-                  <p className="muted">No chart yet. It draws from your completed sessions — energy and stress you reported each time.</p>
+                  <p className="muted">Finish a session and your chart will show here.</p>
                 ) : <>
                   <svg viewBox="0 0 320 130" width="100%" role="img" aria-label="Energy and stress trend chart">
                     {chartData.length > 1 && <polyline points={chartPts('energy')} fill="none" stroke="#171719" strokeWidth="3" />}
@@ -919,7 +947,7 @@ export default function Page() {
                       <text x={14 + i * 46} y="128" fontSize="11" fill="#77777f">{d.day}</text>
                     </g>)}
                   </svg>
-                  <span className="pill dark">— energy</span><span className="pill">- - stress</span>
+                  <span className="pill dark">Energy</span><span className="pill">Stress</span>
                 </>}
                 {s.fuzzy && <p className="small" style={{ marginTop: 12 }}>Next focus from your reflection: <b>{s.fuzzy}</b></p>}
               </div>
@@ -935,14 +963,10 @@ export default function Page() {
                 ))}
               </div>
             )}
-            <p className="muted small" style={{ marginTop: 18 }}>Export, sign out and reset live in the side menu.</p>
           </section>
         )}
 
-        <footer>
-          StudyPulse · Cosmo Hacks build · Solo entry by Eghosa · AI tools used for planning, code assistance and review; deterministic plan rules and circle logic are explainable in the README.
-          Local profile, no password. Circles use an in-memory MVP store; production path is Convex/Supabase realtime.
-        </footer>
+        <footer>StudyPulse</footer>
       </div>
     </>
   );
