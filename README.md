@@ -44,6 +44,15 @@ npm run build
 
 Set `GEMINI_API_KEY` in `.env.local` or Vercel if you want AI explanations.
 
+## Photos
+
+The landing page slideshow uses real photos from Pexels. No AI pictures.
+
+- `public/images/study-8199602.jpg`, https://www.pexels.com/photo/8199602/
+- `public/images/study-5940844.jpg`, https://www.pexels.com/photo/5940844/
+- `public/images/study-6684551.jpg`, https://www.pexels.com/photo/6684551/
+- `public/images/study-7777667.jpg`, https://www.pexels.com/photo/7777667/
+
 ## AI disclosure
 
 AI tools helped with planning, code and review. Eghosa understands the plan rules, circle model and adaptive difficulty, and can explain them.

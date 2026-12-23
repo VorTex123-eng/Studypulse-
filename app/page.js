@@ -61,6 +61,49 @@ function ConstraintControls({ s, up, includeConfidence = false, topic = '' }) {
   </>;
 }
 
+const SLIDES = [
+  { src: '/images/study-8199602.jpg', tag: 'The problem', caption: 'Studying alone is easy to put off.', alt: 'Three students resting their heads by a stack of books in a library' },
+  { src: '/images/study-5940844.jpg', tag: 'The circle', caption: 'A small circle keeps you showing up.', alt: 'Five students talking around a table in a bright library' },
+  { src: '/images/study-6684551.jpg', tag: 'The session', caption: 'Short sessions. Clear focus. Real progress.', alt: 'Students working through notes together at a table' },
+  { src: '/images/study-7777667.jpg', tag: 'Recovery', caption: 'Rest is part of the plan, not a reward.', alt: 'Two students reading calmly at a round wooden table' },
+];
+function LandingSlideshow() {
+  const [slide, setSlide] = useState(0);
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (paused) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const iv = setInterval(() => setSlide(v => (v + 1) % SLIDES.length), 4000);
+    return () => clearInterval(iv);
+  }, [paused]);
+  const go = (n) => setSlide(((n % SLIDES.length) + SLIDES.length) % SLIDES.length);
+  return (
+    <div className="slideshow" role="region" aria-roledescription="carousel" aria-label="Students studying together"
+      onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
+      {SLIDES.map((s, i) => (
+        <img key={s.src} src={s.src} alt={i === slide ? s.alt : ''} aria-hidden={i !== slide}
+          className={i === slide ? 'on' : ''} loading={i === 0 ? 'eager' : 'lazy'} />
+      ))}
+      <div className="slide-caption" aria-live="polite">
+        <span>{SLIDES[slide].tag}</span>
+        <b>{SLIDES[slide].caption}</b>
+      </div>
+      <div className="slide-controls">
+        <button type="button" aria-label="Previous photo" onClick={() => go(slide - 1)}>←</button>
+        <div className="slide-dots">
+          {SLIDES.map((s, i) => (
+            <button key={s.src} type="button" className={i === slide ? 'on' : ''}
+              aria-label={`Show photo ${i + 1}: ${s.tag}`} aria-current={i === slide || undefined}
+              onClick={() => go(i)} />
+          ))}
+        </div>
+        <button type="button" aria-label="Next photo" onClick={() => go(slide + 1)}>→</button>
+      </div>
+    </div>
+  );
+}
+
 export default function Page() {
   const [s, setS] = useState(freshState);
   const [tab, setTab] = useState('today');
@@ -111,6 +154,25 @@ export default function Page() {
     setLoaded(true);
   }, []);
   useEffect(() => { if (loaded && !demoMode) localStorage.setItem(KEY, JSON.stringify(s)); }, [s, loaded, demoMode]);
+  // Dedicated pages: the hash is the page, so back and forward work.
+  useEffect(() => {
+    const readHash = () => {
+      const id = window.location.hash.replace('#', '');
+      if (['today', 'circle', 'session', 'board', 'progress'].includes(id)) setTab(id);
+    };
+    readHash();
+    window.addEventListener('hashchange', readHash);
+    window.addEventListener('popstate', readHash);
+    return () => { window.removeEventListener('hashchange', readHash); window.removeEventListener('popstate', readHash); };
+  }, []);
+  function goTab(id) {
+    setTab(id);
+    try { window.history.pushState(null, '', `${window.location.pathname}${window.location.search}#${id}`); } catch {}
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function clearHash() {
+    try { window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`); } catch {}
+  }
   useEffect(() => {
     if (!loaded) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -120,7 +182,7 @@ export default function Page() {
   useEffect(() => {
     if (!loaded || booting) return;
     const els = [...document.querySelectorAll('.hero, section, .card, .result-hero, .steps li, .member, .msg')];
-    els.forEach((el, i) => { el.classList.add('reveal'); el.style.setProperty('--reveal-delay', `${(i % 6) * 65}ms`); if (el.closest('.dash-grid,.dash-head')) el.classList.add('in'); });
+    els.forEach((el, i) => { el.classList.add('reveal'); el.style.setProperty('--reveal-delay', `${(i % 6) * 65}ms`); if (el.closest('.dash-grid,.dash-head,.landing-wrap')) el.classList.add('in'); });
     if (!('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       els.forEach(el => el.classList.add('in')); return;
     }
@@ -217,14 +279,14 @@ export default function Page() {
   function signOut() {
     setNavOpen(false);
     up({ profile: null, joined: false });
-    setMembers([]); setMessages([]); setServerResources([]); setTimer(null); setSessionActive(false); setTab('today');
+    setMembers([]); setMessages([]); setServerResources([]); setTimer(null); setSessionActive(false); setTab('today'); clearHash();
   }
   function resetAll() {
     setNavOpen(false);
     try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); } catch {}
     setS(freshState());
     setMembers([]); setMessages([]); setServerResources([]); setTimer(null); setSessionActive(false);
-    setExplain(''); setQuestion(null); setAnswered([]); setCorrectCount(0); setTab('today');
+    setExplain(''); setQuestion(null); setAnswered([]); setCorrectCount(0); setTab('today'); clearHash();
     if (demoMode) window.location.href = window.location.pathname;
   }
   function makePlan() {
@@ -236,14 +298,14 @@ export default function Page() {
   async function createCircle() {
     const code = makeRoomCode();
     up({ circleCode: code, joined: true, onboarded: true });
-    setTab('circle');
+    goTab('circle');
     setTimeout(() => circleCall('join', {}, code), 50);
   }
   async function joinCircle(codeInput) {
     const code = String(codeInput || joinCode || s.circleCode).toUpperCase().trim();
     if (!code) return;
     up({ circleCode: code, joined: true, onboarded: true });
-    setTab('circle');
+    goTab('circle');
     setTimeout(() => circleCall('join', {}, code), 50);
   }
   function startSession(demo = false) {
@@ -251,7 +313,7 @@ export default function Page() {
     setTimer({ endsAt: Date.now() + total * 1000, total, pausedLeft: null });
     setSessionActive(true);
     setAnswered([]); setCorrectCount(0);
-    setTab('session');
+    goTab('session');
     loadExplain();
     nextQuestion(s.plan?.difficultyStart || 1, []);
   }
@@ -278,7 +340,7 @@ export default function Page() {
     setDifficulty(nextDifficulty(difficulty, correct));
   }
   function completeSession() {
-    if (!sessionActive) { setTab('progress'); return; }
+    if (!sessionActive) { goTab('progress'); return; }
     const totalQ = answered.length;
     const score = totalQ ? Math.round((correctCount / totalQ) * 100) : null;
     const record = {
@@ -290,7 +352,7 @@ export default function Page() {
     up({ sessionsList: [...s.sessionsList, record] });
     setTimer(null); setSessionActive(false);
     if (s.joined) circleCall('message', { text: `finished the session. ${correctCount}/${totalQ} practice correct.`, kind: 'done' });
-    setTab('progress');
+    goTab('progress');
   }
 
   function exportBackup() {
@@ -303,11 +365,11 @@ export default function Page() {
     setNavOpen(false);
     if (!s.profile) { scrollToId(id === 'today' ? 'signin' : 'welcome'); return; }
     if (!s.onboarded) { scrollToId(id === 'circle' ? 'onboard-circle' : 'onboard-diagnose'); return; }
-    setTab(id);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    goTab(id);
   }
   const NAV = [['today', 'Today', '◐'], ['circle', 'Circle', '◎'], ['session', 'Session', '▶'], ['board', 'Board', '▦'], ['progress', 'Progress', '↗']];
-  function renderChrome(primary) {
+  function renderChrome(primary, opts = {}) {
+    const showNav = opts.showNav !== false;
     return <>
       {booting && (
         <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
@@ -350,7 +412,7 @@ export default function Page() {
         </div>
         <p className="drawer-foot">Study with people. Finish more.</p>
       </aside>
-      <nav className="bottom-nav" aria-label="Primary" style={{ '--active-index': s.profile && s.onboarded ? Math.max(0, NAV.findIndex(([id]) => id === tab)) : 0 }}>
+      {showNav && <nav className="bottom-nav" aria-label="Primary" style={{ '--active-index': s.profile && s.onboarded ? Math.max(0, NAV.findIndex(([id]) => id === tab)) : 0 }}>
         <span className="bottom-nav-indicator" aria-hidden="true" />
         {NAV.map(([id, label, icon]) => {
           const active = s.profile && s.onboarded ? tab === id : id === 'today';
@@ -360,7 +422,7 @@ export default function Page() {
             </button>
           );
         })}
-      </nav>
+      </nav>}
       {primary && (
         <button className="floating-cta above-pill" disabled={primary.disabled} onClick={primary.onClick} aria-label={primary.label}>
           <span><b>{primary.label}</b>{primary.sub && <small>{primary.sub}</small>}</span><i aria-hidden="true">→</i>
@@ -447,32 +509,55 @@ export default function Page() {
     </div>
   );
 
-  // ---------- Welcome / sign in ----------
+  // ---------- Landing / sign in (no bottom pill, no floating button) ----------
   if (!s.profile) {
     return (
       <>
-        {renderChrome({ label: 'Start here', sub: 'Sign in or guest', onClick: () => scrollToId('signin') })}
-        <div className="wrap app-wrap">
-          <div className="hero" id="welcome">
+        {renderChrome(null, { showNav: false })}
+        <div className="wrap landing-wrap">
+          <div className="hero landing-hero" id="welcome">
             <div className="hero-grid">
               <div>
                 <div className="kicker">Welcome to StudyPulse</div>
                 <h1>Study alone is easy to quit.<br /><span className="hl">Finish in a circle.</span></h1>
-                <p className="lede">Pick a topic. Invite a few classmates. Study together and finish.</p>
-                <svg className="ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" stroke="#171719" /></svg>
-                <ol className="steps">
-                  <li><b>1. Tell us your reality.</b> Course, topic, energy and time.</li>
-                  <li><b>2. Create or join a circle.</b> Share the code with 2 to 4 classmates.</li>
-                  <li><b>3. Finish the session.</b> Learn, practise, reflect.</li>
-                </ol>
+                <p className="lede">Most students do not fail because notes are missing. They fail because studying alone is lonely, plans ignore tired days, and nobody notices when they stop.</p>
+                <p className="lede">StudyPulse fixes that. A short check of your topic and your energy, a small circle of classmates, and one session you can actually finish.</p>
+                <div className="hero-actions">
+                  <button className="btn lime hero-btn" onClick={() => scrollToId('signin')}>Start free</button>
+                  <button className="btn ghost hero-btn" onClick={signInGuest}>Continue as guest</button>
+                </div>
+                <p className="muted small">No account needed to look around. Your name stays on this device.</p>
               </div>
-              <div className="pulse-stage" role="img" aria-label="Empty circle waiting for its first members">
-                <div className="pulse-ring" />
-                <div className="pulse-core"><b>0</b><span>members yet</span></div>
-                <div className="orbit-node empty-node" style={{ left: '50%', top: '12%' }}>You?<small>first in</small></div>
-              </div>
+              <LandingSlideshow />
             </div>
           </div>
+
+          <section id="how">
+            <div className="section-no">HOW IT WORKS</div><h2 className="mega">Four steps, one finished session</h2>
+            <div className="grid how-grid">
+              <div className="card"><div className="step-no">01</div><h3>Diagnostic</h3><p className="muted">Add your course and topic. Answer a few quick questions. Say how your energy, sleep and stress look today. Bring your own notes or past questions.</p></div>
+              <div className="card"><div className="step-no">02</div><h3>Circle</h3><p className="muted">Create a room code or join with one. Two to five classmates, same topic. Check in, see who is here, start together.</p></div>
+              <div className="card"><div className="step-no">03</div><h3>Session</h3><p className="muted">A session sized for your day, not a fantasy. Learn, practise with feedback, and watch your circle move with you.</p></div>
+              <div className="card"><div className="step-no">04</div><h3>Reflect</h3><p className="muted">Write down what still feels fuzzy. That becomes the focus of your next session, so gaps close one by one.</p></div>
+            </div>
+          </section>
+
+          <section id="features">
+            <div className="section-no">WHY IT WORKS</div><h2 className="mega">Built for real student days</h2>
+            <div className="grid">
+              <div className="card"><h3>A plan that fits today</h3><p className="muted">Low energy means a shorter, lighter session. High stress means a gentler one. The plan explains itself, so you can trust it.</p></div>
+              <div className="card"><h3>People who notice</h3><p className="muted">Presence, progress and gentle check-ins. It is harder to quietly disappear when your circle started with you.</p></div>
+              <div className="card"><h3>Recovery counts</h3><p className="muted">Sleep and stress change the plan. Rest blocks are scheduled, not earned. Burnout watch keeps the load honest.</p></div>
+              <div className="card"><h3>Your own material</h3><p className="muted">Paste notes or past questions, or upload a text PDF. StudyPulse works from what your lecturer actually set.</p></div>
+            </div>
+            <div className="card dark who-card">
+              <div className="kicker" style={{ color: '#a7a7ae' }}>Who it is for</div>
+              <h3 className="who-title">University students with big classes, small time and tired evenings.</h3>
+              <p style={{ color: '#c9c9cf' }}>If you keep planning four hour sessions and doing none, this is for you. If study groups keep dying after one week, this is for you. Start with one topic, one circle, one finished session.</p>
+              <button className="btn lime" onClick={() => scrollToId('signin')}>Create your circle</button>
+            </div>
+          </section>
+
           <section id="signin">
             <div className="section-no">START HERE</div><h2 className="mega">Sign in</h2>
             <div className="grid">
@@ -492,7 +577,7 @@ export default function Page() {
               </div>
             </div>
           </section>
-          <footer>StudyPulse</footer>
+          <footer>StudyPulse · Photos from Pexels</footer>
         </div>
       </>
     );
@@ -611,7 +696,8 @@ export default function Page() {
       <div className="wrap app-wrap" key={tab}>
         {demoMode && <div className="demo-banner">Demo mode. <a href={typeof window !== 'undefined' ? window.location.pathname : '/'}>Exit demo</a></div>}
 
-        {/* ---- Restructured dashboard: greeting, reality, pulse, plan ---- */}
+        {/* ---- Today page: greeting, reality, pulse, plan ---- */}
+        {tab === 'today' && <>
         <div className="dash-head">
           <div>
             <div className="kicker">{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} · {s.course || 'Your course'}</div>
@@ -690,6 +776,13 @@ export default function Page() {
           </div>
         </div>
 
+        </>}
+        {tab !== 'today' && (
+          <div className="page-head">
+            <div className="kicker">{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</div>
+            <p className="page-head-note">{tab === 'circle' ? 'Your people, in one place.' : tab === 'session' ? 'One session. Learn, practise, reflect.' : tab === 'board' ? 'What your circle has shared.' : 'Proof that small sessions add up.'}</p>
+          </div>
+        )}
         {tab === 'today' && (
           <section>
             <div className="section-no">01. TODAY</div><h2 className="mega">Reality, gaps, circle</h2>

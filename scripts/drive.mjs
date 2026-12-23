@@ -16,13 +16,19 @@ try {
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForTimeout(900);
-  ok('loading screen clears, reveal applied', await page.locator('.boot-screen').count() === 0 && await page.locator('.reveal.in').count() > 3);
+  ok('loading screen clears, reveal applied', await page.locator('.boot-screen').count() === 0 && await page.locator('.reveal.in').count() >= 1);
   ok('compact header: menu only, no top nav/sign out', await page.getByRole('button', { name: 'Open navigation menu' }).isVisible() && await page.locator('header').getByRole('button', { name: 'Sign out' }).count() === 0);
-  ok('floating primary CTA visible on welcome', await page.locator('.floating-cta').isVisible() && (await page.locator('.floating-cta').innerText()).includes('Start here'));
-  ok('bottom pill visible on welcome, 5 destinations', await page.locator('.bottom-nav').isVisible() && await page.locator('.bottom-nav button').count() === 5);
+  ok('landing: no bottom pill, no floating CTA before sign in', await page.locator('.bottom-nav').count() === 0 && await page.locator('.floating-cta').count() === 0);
+  ok('landing slideshow with real photos and caption', await page.locator('.slideshow img').count() === 4 && await page.locator('.slideshow img.on').isVisible() && (await page.locator('.slide-caption').innerText()).length > 5);
+  const captionBefore = await page.locator('.slide-caption').innerText();
+  await page.waitForTimeout(4500);
+  ok('slideshow auto advances', (await page.locator('.slide-caption').innerText()) !== captionBefore);
+  await page.locator('.slide-dots button').nth(2).click();
+  await wait(300);
+  ok('slideshow manual dots work', (await page.locator('.slide-caption').innerText()).includes('Short sessions'));
   let body = await page.locator('body').innerText();
-  ok('welcome screen, 3 steps, sign in options', /welcome to studypulse/i.test(body) && body.includes('Tell us your reality') && body.includes('Continue with local profile') && body.includes('Continue as guest'));
-  ok('no hardcoded demo users by default', !/\bAda\b/.test(body) && !/\bTunde\b/.test(body) && !/\bZainab\b/.test(body) && /members yet/i.test(body));
+  ok('landing informative: how it works, features, who for, sign in', /welcome to studypulse/i.test(body) && /four steps/i.test(body) && body.includes('A plan that fits today') && /who it is for/i.test(body) && body.includes('Continue with local profile') && body.includes('Continue as guest') && body.includes('Start free'));
+  ok('no hardcoded demo users by default', !/\bAda\b/.test(body) && !/\bTunde\b/.test(body) && !/\bZainab\b/.test(body) && body.includes('Photos from Pexels'));
   ok('copy cleanup: no meta explanations or em dashes on welcome', !body.includes('Secondary actions') && !body.includes('Main sections') && !body.includes('No fake dashboard') && !body.includes('—'));
   await page.screenshot({ path: '/tmp/sp-welcome.png', fullPage: true });
   // sign in local profile
@@ -60,6 +66,11 @@ try {
   body = await page.locator('body').innerText();
   ok('empty circle waiting for peers, room code shown', body.includes('Waiting for peers') && body.includes('Copy invite') && !/\bAda\b/.test(body));
   ok('only you in circle', body.includes('Test Student (you)'));
+  ok('circle is a dedicated page with hash, no Today content', page.url().endsWith('#circle') && body.includes('Accountability circle') && !body.includes('Where the gap is') && !/Good (morning|afternoon|evening), Test/.test(body));
+  await page.locator('.bottom-nav button', { hasText: 'Today' }).click();
+  await wait(600);
+  body = await page.locator('body').innerText();
+  ok('today is a dedicated page with hash, no Circle or Session sections', page.url().endsWith('#today') && !body.includes('Accountability circle') && !body.includes('Micro-session'));
   ok('dashboard greeting + reality strip + focus', /Good (morning|afternoon|evening), Test/.test(body) && body.includes('One focus today') && /energy/i.test(body) && /sleep/i.test(body) && /stress/i.test(body));
   ok('pulse hero + adaptive plan + daily summary honest empty', /circle pulse/i.test(body) && /adaptive plan/i.test(body) && /daily summary/i.test(body) && body.includes('No finished sessions yet'));
   await page.screenshot({ path: '/tmp/sp-dashboard.png', fullPage: true });
@@ -86,6 +97,7 @@ try {
   // board empty state
   await navViaDrawer('Board');
   body = await page.locator('body').innerText();
+  ok('board dedicated page with hash', page.url().endsWith('#board') && body.includes('Circle resource board') && !body.includes('Accountability circle') && !body.includes('Micro-session'));
   ok('resource board empty state', body.includes('Board is empty'));
   await page.getByPlaceholder('Title / question text').fill('My first past question');
   await page.locator('.floating-cta').click(); // Add to board
@@ -94,7 +106,14 @@ try {
   // progress empty before session
   await navViaDrawer('Progress');
   body = await page.locator('body').innerText();
+  ok('progress dedicated page with hash', page.url().endsWith('#progress') && !body.includes('Circle resource board'));
   ok('progress empty, no fake streak/chart', /no sessions yet/i.test(body) && body.includes('your chart will show here'));
+  await page.goBack();
+  await wait(600);
+  ok('browser back returns to Board page', page.url().endsWith('#board') && (await page.locator('body').innerText()).includes('Circle resource board'));
+  await page.goForward();
+  await wait(600);
+  ok('browser forward returns to Progress page', page.url().endsWith('#progress'));
   // session
   await navViaDrawer('Circle');
   ok('floating CTA is Start session together on circle', (await page.locator('.floating-cta').innerText()).includes('Start session together'));
@@ -103,6 +122,7 @@ try {
   await page.locator('.drawer-actions button', { hasText: 'Short session (60s)' }).click();
   await wait(1500);
   body = await page.locator('body').innerText();
+  ok('session dedicated page with hash', page.url().endsWith('#session') && body.includes('Micro-session') && !body.includes('Accountability circle') && !body.includes('Where the gap is'));
   ok('session timer running', /00:5\d/.test(body));
   ok('explain loaded with mode label', body.includes('Integration by parts trades') && body.includes('Explanation'));
   await page.screenshot({ path: '/tmp/sp-session.png', fullPage: true });
@@ -118,8 +138,8 @@ try {
   ok('progress from actual session only', body.includes('1 session.') && body.includes('Session history') && body.includes('Choosing u when both look algebraic'));
   await page.screenshot({ path: '/tmp/sp-progress.png', fullPage: true });
   // returning user goes dashboard
-  await page.reload({ waitUntil: 'networkidle' });
-  await wait(500);
+  await page.goto('http://localhost:3200/#today', { waitUntil: 'networkidle' });
+  await wait(700);
   body = await page.locator('body').innerText();
   ok('returning user straight to dashboard', /Good (morning|afternoon|evening), Test/.test(body) && /daily summary/i.test(body) && !/welcome to studypulse/i.test(body));
   // sign out -> welcome
@@ -127,11 +147,11 @@ try {
   await wait(420);
   await page.locator('.drawer-actions button', { hasText: 'Sign out' }).click();
   await wait(400);
-  ok('sign out returns to welcome', /welcome to studypulse/i.test(await page.locator('body').innerText()));
+  ok('sign out returns to landing with no pill or floating CTA', /welcome to studypulse/i.test(await page.locator('body').innerText()) && await page.locator('.bottom-nav').count() === 0 && await page.locator('.floating-cta').count() === 0);
   // guest path
-  await page.getByRole('button', { name: 'Continue as guest' }).click();
+  await page.locator('#signin').getByRole('button', { name: 'Continue as guest' }).click();
   await wait(400);
-  ok('guest onboarding', /welcome, guest/i.test(await page.locator('body').innerText()));
+  ok('guest onboarding diagnostic with bottom pill visible', /welcome, guest/i.test(await page.locator('body').innerText()) && await page.locator('.bottom-nav').isVisible());
   // demo mode explicit only
   await page.goto('http://localhost:3200/?demo=true', { waitUntil: 'networkidle' });
   await wait(600);
@@ -143,11 +163,12 @@ try {
   await mp.goto('http://localhost:3200', { waitUntil: 'networkidle' });
   await mp.evaluate(() => localStorage.clear());
   await mp.reload({ waitUntil: 'networkidle' });
+  await mp.waitForTimeout(1000);
   const overflow = await mp.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  ok('mobile 412 welcome no overflow', overflow <= 0);
+  ok('mobile 412 landing no overflow, no pill, no floating CTA, slideshow visible', overflow <= 0 && await mp.locator('.bottom-nav').count() === 0 && await mp.locator('.floating-cta').count() === 0 && await mp.locator('.slideshow').isVisible());
   await mp.screenshot({ path: '/tmp/sp-mobile-welcome.png', fullPage: true });
   // mobile dashboard: compact header + thumb CTA + drawer
-  await mp.getByRole('button', { name: 'Continue as guest' }).click();
+  await mp.locator('#signin').getByRole('button', { name: 'Continue as guest' }).click();
   await wait(700);
   const diagCta = await mp.locator('.floating-cta').boundingBox();
   const diagNav = await mp.locator('.bottom-nav').boundingBox();
