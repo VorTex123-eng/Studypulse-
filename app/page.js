@@ -1,0 +1,949 @@
+'use client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { buildPlan, nextDifficulty, gapClosure } from '../lib/plan.js';
+import { TOPICS, DIAGNOSTIC, DEMO_PEERS, DEMO_RESOURCES, explainLocal, questionLocal } from '../lib/content.js';
+import { freshState, demoState, progressSummary, makeRoomCode } from '../lib/state.js';
+import { materialStats, extractPdfText } from '../lib/material.js';
+
+const KEY = 'studypulse-v2';
+const OLD_KEY = 'studypulse-v1';
+
+export default function Page() {
+  const [s, setS] = useState(freshState);
+  const [tab, setTab] = useState('today');
+  const [loaded, setLoaded] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
+  const [members, setMembers] = useState([]);
+  const [messages, setMessages] = useState([]);
+  const [serverResources, setServerResources] = useState([]);
+  const [msgText, setMsgText] = useState('');
+  const [resTitle, setResTitle] = useState('');
+  const [resKind, setResKind] = useState('past-question');
+  const [stuck, setStuck] = useState('');
+  const [timer, setTimer] = useState(null);
+  const [sessionActive, setSessionActive] = useState(false);
+  const [nowTick, setNowTick] = useState(Date.now());
+  const [demoTick, setDemoTick] = useState(0);
+  const [explain, setExplain] = useState('');
+  const [explainMode, setExplainMode] = useState('');
+  const [question, setQuestion] = useState(null);
+  const [picked, setPicked] = useState(null);
+  const [difficulty, setDifficulty] = useState(1);
+  const [answered, setAnswered] = useState([]);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [signin, setSignin] = useState({ name: '', email: '' });
+  const [joinCode, setJoinCode] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [materialMsg, setMaterialMsg] = useState('');
+  const [navOpen, setNavOpen] = useState(false);
+  const [booting, setBooting] = useState(true);
+  const menuBtnRef = useRef(null);
+  const drawerRef = useRef(null);
+  const closeBtnRef = useRef(null);
+  const memberId = useRef('m-' + Math.random().toString(36).slice(2, 9));
+
+  useEffect(() => {
+    const demo = new URLSearchParams(window.location.search).get('demo') === 'true';
+    setDemoMode(demo);
+    if (demo) {
+      const d = demoState();
+      d.plan = buildPlan(d);
+      setS(d);
+    } else {
+      try {
+        const raw = localStorage.getItem(KEY);
+        if (raw) setS({ ...freshState(), ...JSON.parse(raw) });
+      } catch {}
+    }
+    setLoaded(true);
+  }, []);
+  useEffect(() => { if (loaded && !demoMode) localStorage.setItem(KEY, JSON.stringify(s)); }, [s, loaded, demoMode]);
+  useEffect(() => {
+    if (!loaded) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const t = setTimeout(() => setBooting(false), reduced ? 80 : 720);
+    return () => clearTimeout(t);
+  }, [loaded]);
+  useEffect(() => {
+    if (!loaded || booting) return;
+    const els = [...document.querySelectorAll('.hero, section, .card, .result-hero, .steps li, .member, .msg')];
+    els.forEach((el, i) => { el.classList.add('reveal'); el.style.setProperty('--reveal-delay', `${(i % 6) * 65}ms`); if (el.closest('.dash-grid,.dash-head')) el.classList.add('in'); });
+    if (!('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      els.forEach(el => el.classList.add('in')); return;
+    }
+    const io = new IntersectionObserver(entries => entries.forEach(e => {
+      if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+    }), { threshold: 0.08, rootMargin: '0px 0px -4% 0px' });
+    els.forEach(el => io.observe(el));
+    return () => io.disconnect();
+  }, [loaded, booting, tab, s.profile, s.onboarded, s.plan, members.length, messages.length, resourcesKey()]);
+  useEffect(() => {
+    if (!navOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const t = setTimeout(() => closeBtnRef.current?.focus(), 60);
+    const onKey = (e) => {
+      if (e.key === 'Escape') closeNav();
+      if (e.key === 'Tab' && drawerRef.current) {
+        const f = [...drawerRef.current.querySelectorAll('button:not([disabled]), a[href], input, select, textarea')];
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = prevOverflow; document.removeEventListener('keydown', onKey); clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navOpen]);
+  function resourcesKey() { return `${serverResources.length}-${s.resources.length}-${demoMode}`; }
+  function closeNav() { setNavOpen(false); setTimeout(() => menuBtnRef.current?.focus(), 40); }
+  const up = (patch) => setS(prev => ({ ...prev, ...patch }));
+  const topic = s.customTopic.trim() || s.topic;
+  const summary = progressSummary(s.sessionsList);
+  const scoreAfter = summary.latest?.score ?? null;
+
+  function remaining() {
+    if (!timer) return 0;
+    if (timer.pausedLeft != null) return timer.pausedLeft;
+    return Math.max(0, Math.round((timer.endsAt - nowTick) / 1000));
+  }
+  const rem = remaining();
+  const mmss = `${String(Math.floor(rem / 60)).padStart(2, '0')}:${String(rem % 60).padStart(2, '0')}`;
+  const myProgress = timer ? Math.min(100, Math.round((1 - rem / timer.total) * 100)) : 0;
+
+  async function circleCall(action, extra = {}, codeOverride) {
+    const code = codeOverride || s.circleCode;
+    if (!code) return null;
+    try {
+      const r = await fetch('/api/circle', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code, action, memberId: memberId.current, name: s.profile?.name || 'Student', topic, progress: myProgress, status: timer ? 'studying' : 'ready', checkin: s.checkin, ...extra }),
+      });
+      const d = await r.json();
+      if (d.members) { setMembers(d.members); setMessages(d.messages || []); setServerResources(d.resources || []); }
+      return d;
+    } catch { return null; }
+  }
+  useEffect(() => {
+    if (!s.joined || !s.circleCode) return;
+    circleCall('heartbeat');
+    const iv = setInterval(async () => {
+      try {
+        const r = await fetch(`/api/circle?code=${encodeURIComponent(s.circleCode)}`);
+        const d = await r.json();
+        if (d.members) { setMembers(d.members); setMessages(d.messages || []); setServerResources(d.resources || []); }
+      } catch {}
+      circleCall('heartbeat');
+    }, 4000);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.joined, s.circleCode]);
+  useEffect(() => {
+    const iv = setInterval(() => { setNowTick(Date.now()); setDemoTick(t => t + 1); }, 1000);
+    return () => clearInterval(iv);
+  }, []);
+
+  const diagScore = DIAGNOSTIC.filter((q, i) => s.diagAnswers[i] === q.answer).length;
+  const diagAnswered = Object.keys(s.diagAnswers).length;
+
+  function signInLocal(e) {
+    e.preventDefault();
+    const name = signin.name.trim();
+    if (!name) return;
+    const profile = { name, email: signin.email.trim(), guest: false, createdAt: Date.now() };
+    // A different person on this device starts empty; same name resumes.
+    if (s.lastProfileName && s.lastProfileName !== name) setS({ ...freshState(), profile, lastProfileName: name });
+    else up({ profile, lastProfileName: name });
+  }
+  function signInGuest() {
+    const profile = { name: 'Guest student', email: '', guest: true, createdAt: Date.now() };
+    if (s.lastProfileName && s.lastProfileName !== 'Guest student') setS({ ...freshState(), profile, lastProfileName: 'Guest student' });
+    else up({ profile, lastProfileName: 'Guest student' });
+  }
+  function signOut() {
+    setNavOpen(false);
+    up({ profile: null, joined: false });
+    setMembers([]); setMessages([]); setServerResources([]); setTimer(null); setSessionActive(false); setTab('today');
+  }
+  function resetAll() {
+    setNavOpen(false);
+    try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); } catch {}
+    setS(freshState());
+    setMembers([]); setMessages([]); setServerResources([]); setTimer(null); setSessionActive(false);
+    setExplain(''); setQuestion(null); setAnswered([]); setCorrectCount(0); setTab('today');
+    if (demoMode) window.location.href = window.location.pathname;
+  }
+  function makePlan() {
+    const plan = buildPlan({ ...s, topic });
+    const before = diagAnswered ? Math.round((diagScore / DIAGNOSTIC.length) * 100) : s.confidence * 20;
+    up({ plan, scoreBefore: before });
+    setDifficulty(plan.difficultyStart);
+  }
+  async function createCircle() {
+    const code = makeRoomCode();
+    up({ circleCode: code, joined: true, onboarded: true });
+    setTab('circle');
+    setTimeout(() => circleCall('join', {}, code), 50);
+  }
+  async function joinCircle(codeInput) {
+    const code = String(codeInput || joinCode || s.circleCode).toUpperCase().trim();
+    if (!code) return;
+    up({ circleCode: code, joined: true, onboarded: true });
+    setTab('circle');
+    setTimeout(() => circleCall('join', {}, code), 50);
+  }
+  function startSession(demo = false) {
+    const total = demo ? 60 : (s.plan?.minutes || 25) * 60;
+    setTimer({ endsAt: Date.now() + total * 1000, total, pausedLeft: null });
+    setSessionActive(true);
+    setAnswered([]); setCorrectCount(0);
+    setTab('session');
+    loadExplain();
+    nextQuestion(s.plan?.difficultyStart || 1, []);
+  }
+  async function loadExplain() {
+    setExplain(''); setExplainMode('');
+    try {
+      const r = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ topic, style: s.style }) });
+      const d = await r.json();
+      if (d.mode === 'gemini' && d.text) { setExplain(d.text); setExplainMode('AI explanation (Gemini)'); return; }
+      setExplain(explainLocal(topic, s.style));
+      setExplainMode('Local explanation template (no AI key configured)');
+    } catch {
+      setExplain(explainLocal(topic, s.style));
+      setExplainMode('Local explanation template (offline fallback)');
+    }
+  }
+  function nextQuestion(diff, seen) { setQuestion(questionLocal(topic, diff, seen)); setPicked(null); }
+  function answer(i) {
+    if (picked != null || !question) return;
+    setPicked(i);
+    const correct = i === question.answer;
+    if (correct) setCorrectCount(c => c + 1);
+    setAnswered(prev => [...prev, question.q]);
+    setDifficulty(nextDifficulty(difficulty, correct));
+  }
+  function completeSession() {
+    if (!sessionActive) { setTab('progress'); return; }
+    const totalQ = answered.length;
+    const score = totalQ ? Math.round((correctCount / totalQ) * 100) : null;
+    const record = {
+      id: 'sess-' + Date.now(), at: Date.now(), topic, course: s.course,
+      minutes: timer ? Math.max(1, Math.round((timer.total - rem) / 60)) : (s.plan?.minutes || 0),
+      correct: correctCount, answered: totalQ, score,
+      energy: s.energy, stress: s.stress, fuzzy: s.fuzzy, reflection: s.reflection,
+    };
+    up({ sessionsList: [...s.sessionsList, record] });
+    setTimer(null); setSessionActive(false);
+    if (s.joined) circleCall('message', { text: `finished the session. ${correctCount}/${totalQ} practice correct.`, kind: 'done' });
+    setTab('progress');
+  }
+
+  function exportBackup() {
+    const blob = new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'studypulse-backup.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function scrollToId(id) { document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  function navTo(id) {
+    setNavOpen(false);
+    if (!s.profile) { scrollToId(id === 'today' ? 'signin' : 'welcome'); return; }
+    if (!s.onboarded) { scrollToId(id === 'circle' ? 'onboard-circle' : 'onboard-diagnose'); return; }
+    setTab(id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  const NAV = [['today', 'Today', '◐'], ['circle', 'Circle', '◎'], ['session', 'Session', '▶'], ['board', 'Board', '▦'], ['progress', 'Progress', '↗']];
+  function renderChrome(primary) {
+    return <>
+      {booting && (
+        <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
+          <div className="boot-mark"><div className="logo">Study<i>Pulse</i></div>
+            <svg className="ecg boot-ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" /></svg>
+            <p>Finding your circle…</p><div className="boot-bar"><i /></div>
+          </div>
+        </div>
+      )}
+      <header className="top"><div className="top-in">
+        <button ref={menuBtnRef} className="menu-btn" aria-label="Open navigation menu" aria-expanded={navOpen} aria-controls="side-nav" onClick={() => setNavOpen(true)}>
+          <span /><span /><span />
+        </button>
+        <div className="logo">Study<i>Pulse</i></div>
+        <div className="top-context">{s.profile ? <><b>{s.course || 'StudyPulse'}</b><span>{topic || (s.onboarded ? 'Your circle' : 'Getting started')}</span></> : <><b>Welcome</b><span>Finish in a circle</span></>}</div>
+        {s.profile && <div className="top-avatar" aria-label={`${s.profile.name}${s.profile.guest ? ', guest' : ''}`}>{s.profile.name[0]}</div>}
+      </div></header>
+      <button className={`drawer-overlay ${navOpen ? 'open' : ''}`} aria-label="Close navigation menu" tabIndex={navOpen ? 0 : -1} onClick={closeNav} />
+      <aside id="side-nav" ref={drawerRef} className={`drawer ${navOpen ? 'open' : ''}`} role="dialog" aria-modal="true" aria-label="StudyPulse navigation" aria-hidden={!navOpen}>
+        <div className="drawer-head">
+          <div className="logo">Study<i>Pulse</i></div>
+          <button ref={closeBtnRef} className="drawer-close" aria-label="Close menu" onClick={closeNav}>×</button>
+        </div>
+        {s.profile ? (
+          <div className="drawer-profile">
+            <div className="avatar">{s.profile.name[0]}</div>
+            <div><b>{s.profile.name}</b><span>{s.profile.guest ? 'Guest student' : (s.profile.email || 'Local profile')}</span>
+            {s.circleCode && <span>Circle {s.circleCode}</span>}</div>
+          </div>
+        ) : <p className="drawer-note">Nobody is here yet. Sign in, tell us your reality, create your first circle.</p>}
+        <p className="drawer-note">Main sections live in the bottom pill. This menu holds profile and secondary actions only.</p>
+        <div className="drawer-actions">
+          <div className="drawer-label">Actions</div>
+          {s.profile && s.onboarded && <button onClick={() => { setNavOpen(false); startSession(true); }}>Short session (60s)</button>}
+          {s.profile && <button onClick={() => { setNavOpen(false); exportBackup(); }}>Export backup</button>}
+          {demoMode
+            ? <a href={typeof window !== 'undefined' ? window.location.pathname : '/'}>Exit demo mode</a>
+            : <a href="?demo=true">Open explicit demo mode</a>}
+          {s.profile && <button onClick={signOut}>Sign out</button>}
+          <button className="danger" onClick={resetAll}>Reset profile &amp; all data</button>
+        </div>
+        <p className="drawer-foot">Adaptive learning + peer accountability.<br />Energy, attention and isolation count.</p>
+      </aside>
+      <nav className="bottom-nav" aria-label="Primary" style={{ '--active-index': s.profile && s.onboarded ? Math.max(0, NAV.findIndex(([id]) => id === tab)) : 0 }}>
+        <span className="bottom-nav-indicator" aria-hidden="true" />
+        {NAV.map(([id, label, icon]) => {
+          const active = s.profile && s.onboarded ? tab === id : id === 'today';
+          return (
+            <button key={id} className={active ? 'on' : ''} onClick={() => navTo(id)} aria-current={active ? 'page' : undefined}>
+              <i aria-hidden="true">{icon}</i><span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+      {primary && (
+        <button className="floating-cta above-pill" disabled={primary.disabled} onClick={primary.onClick} aria-label={primary.label}>
+          <span><b>{primary.label}</b>{primary.sub && <small>{primary.sub}</small>}</span><i aria-hidden="true">→</i>
+        </button>
+      )}
+    </>;
+  }
+  const demoPeers = demoMode ? DEMO_PEERS.map((p, i) => ({
+    ...p, online: true, progress: Math.min(100, p.progress + Math.floor(demoTick / (6 + i * 3))),
+  })) : [];
+  const realMembers = members.filter(m => m.id !== memberId.current);
+  const allMembers = [
+    ...(s.joined && s.profile ? [{ id: 'me', name: `${s.profile.name} (you)`, topic, progress: myProgress, status: timer ? 'studying' : 'ready', checkin: s.checkin, online: true }] : []),
+    ...realMembers,
+    ...demoPeers,
+  ];
+  const peerCount = allMembers.length - (s.joined ? 1 : 0);
+  const resources = useMemo(() => {
+    const seen = new Set(); const out = [];
+    for (const r of [...serverResources, ...s.resources, ...(demoMode ? DEMO_RESOURCES : [])]) {
+      const k = r.id || r.title;
+      if (!seen.has(k)) { seen.add(k); out.push(r); }
+    }
+    return out;
+  }, [serverResources, s.resources, demoMode]);
+  const chartData = s.sessionsList.slice(-7).map(x => ({
+    day: new Date(x.at).toLocaleDateString(undefined, { weekday: 'short' }), energy: x.energy, stress: x.stress,
+  }));
+  const chartPts = (key) => chartData.map((d, i) => `${20 + i * 46},${110 - d[key] * 18}`).join(' ');
+  const pulse = allMembers.length ? Math.round(allMembers.reduce((a, m) => a + m.progress, 0) / allMembers.length) : 0;
+  const firstName = (s.profile?.name || 'Student').split(' ')[0];
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const todayKey = new Date().toDateString();
+  const todaySessions = s.sessionsList.filter(x => new Date(x.at).toDateString() === todayKey);
+  const todayMinutes = todaySessions.reduce((a, x) => a + (x.minutes || 0), 0);
+  const matStats = materialStats(s.materialText);
+  const gapBars = [
+    { label: 'Confidence gap', note: `${s.confidence}/5 confidence on ${topic || 'your topic'}`, value: Math.round((1 - s.confidence / 5) * 100) },
+    { label: 'Diagnostic gap', note: diagAnswered ? `${diagScore}/${DIAGNOSTIC.length} quick check correct` : 'Quick check not answered yet', value: diagAnswered ? Math.round((1 - diagScore / DIAGNOSTIC.length) * 100) : null },
+    { label: 'Practice gap', note: scoreAfter != null ? `Latest practice ${scoreAfter}%` : 'No practice session finished yet', value: scoreAfter != null ? 100 - scoreAfter : null },
+  ];
+  async function handleMaterialFile(file) {
+    if (!file) return;
+    setMaterialMsg(`Reading ${file.name}…`);
+    try {
+      let text = '';
+      if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+        text = await extractPdfText(await file.arrayBuffer());
+        if (!text) { setMaterialMsg('No readable text found in that PDF. Scanned/image PDFs need OCR, not in V1 — paste the text instead.'); return; }
+      } else {
+        text = await file.text();
+      }
+      up({ materialText: text.slice(0, 60000), materialName: file.name, materialSource: 'upload' });
+      setMaterialMsg(`Saved ${file.name} on this device (${materialStats(text).words} words). Tomorrow the LLM processes it.`);
+    } catch { setMaterialMsg('Could not read that file. Paste the text instead.'); }
+  }
+  function renderMaterialField() {
+    return (
+      <div className="material-field">
+        <label>Your material — notes or past questions</label>
+        <textarea rows="5" placeholder="Paste your lecture notes, past questions, or the exact pages you are revising. StudyPulse does not hardcode courses — you bring the material, the AI works on yours."
+          value={s.materialText} onChange={e => { up({ materialText: e.target.value, materialSource: 'paste' }); setMaterialMsg(''); }} />
+        <div className="material-row">
+          <label className="file-btn">Upload text / PDF
+            <input type="file" accept=".txt,.md,.pdf,text/plain,application/pdf" hidden
+              onChange={e => handleMaterialFile(e.target.files?.[0])} />
+          </label>
+          <span className="muted small">
+            {matStats.words ? `${matStats.words} words saved locally${s.materialName ? ` · ${s.materialName}` : ''}` : 'Nothing saved yet'}
+          </span>
+        </div>
+        <p className="muted small">Design stage today: stored on this device only. Tomorrow the backend LLM receives this with your diagnostic and builds explanations and practice from your own material.</p>
+        {materialMsg && <p className="material-msg" role="status">{materialMsg}</p>}
+      </div>
+    );
+  }
+
+  if (!loaded) return (
+    <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
+      <div className="boot-mark"><div className="logo">Study<i>Pulse</i></div>
+        <svg className="ecg boot-ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" /></svg>
+        <p>Finding your circle…</p><div className="boot-bar"><i /></div>
+      </div>
+    </div>
+  );
+
+  // ---------- Welcome / sign in ----------
+  if (!s.profile) {
+    return (
+      <>
+        {renderChrome({ label: 'Start here', sub: 'Sign in or guest', onClick: () => scrollToId('signin') })}
+        <div className="wrap app-wrap">
+          <div className="hero" id="welcome">
+            <div className="hero-grid">
+              <div>
+                <div className="kicker">Welcome to StudyPulse</div>
+                <h1>Study alone is easy to quit.<br /><span className="hl">Finish in a circle.</span></h1>
+                <p className="lede">Nobody is here yet, and that is exactly where every circle starts. Three steps and you are studying with people who will notice if you disappear.</p>
+                <svg className="ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" stroke="#171719" /></svg>
+                <ol className="steps">
+                  <li><b>1 · Tell us your reality.</b> Course, topic, energy, sleep, stress, time. Ninety seconds.</li>
+                  <li><b>2 · Create or join a circle.</b> Get a room code, invite 2–4 classmates. Start together.</li>
+                  <li><b>3 · Finish the session.</b> Explain, practice, reflect. Your circle sees your pulse.</li>
+                </ol>
+              </div>
+              <div className="pulse-stage" role="img" aria-label="Empty circle waiting for its first members">
+                <div className="pulse-ring" />
+                <div className="pulse-core"><b>0</b><span>members yet</span></div>
+                <div className="orbit-node empty-node" style={{ left: '50%', top: '12%' }}>You?<small>first in</small></div>
+              </div>
+            </div>
+          </div>
+          <section id="signin">
+            <div className="section-no">START HERE</div><h2 className="mega">Sign in</h2>
+            <p className="sub">Local profile only for this build: your name and email stay on this device, no password, no account server. Guest works too.</p>
+            <div className="grid">
+              <form className="card" onSubmit={signInLocal}>
+                <h3>Continue with name &amp; email</h3>
+                <label>Your name</label>
+                <input placeholder="e.g. Eghosa" value={signin.name} onChange={e => setSignin({ ...signin, name: e.target.value })} required />
+                <label>Email (optional, stored locally)</label>
+                <input type="email" placeholder="you@university.edu" value={signin.email} onChange={e => setSignin({ ...signin, email: e.target.value })} />
+                <button className="btn lime" type="submit">Continue with local profile</button>
+                <p className="muted small">This is not password authentication. It labels your circle presence and saves your progress on this device.</p>
+              </form>
+              <div className="card dark">
+                <h3>Just looking?</h3>
+                <p>Continue as guest and set up your first circle in two minutes. You can add your name later by resetting the profile.</p>
+                <button className="btn lime" onClick={signInGuest}>Continue as guest</button>
+                <p className="small" style={{ color: '#bdbdc4' }}>Judges: <a href="?demo=true" style={{ color: '#d7fb6e' }}>open explicit demo mode</a> with labelled demo peers. The real app starts empty.</p>
+              </div>
+            </div>
+          </section>
+          <footer>StudyPulse · Adaptive learning + peer accountability · AI tools used for planning, code assistance and review.</footer>
+        </div>
+      </>
+    );
+  }
+
+  // ---------- Onboarding ----------
+  if (!s.onboarded) {
+    return (
+      <>
+        {renderChrome(!s.plan
+          ? { label: 'Build my plan', sub: !s.course.trim() || !topic ? 'Add course + topic first' : 'Realistic for today', disabled: !s.course.trim() || !topic, onClick: () => { makePlan(); setTimeout(() => scrollToId('onboard-circle'), 350); } }
+          : { label: 'Create my circle', sub: 'Get your room code', onClick: createCircle })}
+        <div className="wrap app-wrap">
+          <div className="hero" style={{ paddingBottom: 28 }}>
+            <div className="kicker">Welcome, {s.profile.name.split(' ')[0]}</div>
+            <h1>First, your <span className="hl">reality.</span></h1>
+            <p className="lede">No fake dashboard, no strangers already here. Tell StudyPulse what you are studying and how today actually feels. Then create your first circle.</p>
+          </div>
+          <section id="onboard-diagnose">
+            <div className="section-no">STEP 1 — DIAGNOSE</div><h2 className="mega">Fast diagnostic</h2>
+            <div className="grid">
+              <div className="card">
+                <label>Course</label>
+                <input placeholder="e.g. MTH 101" value={s.course} onChange={e => up({ course: e.target.value })} />
+                <label>Topic focus</label>
+                <select value={s.topic} onChange={e => up({ topic: e.target.value })}>
+                  <option value="">Choose a topic…</option>
+                  {TOPICS.map(t => <option key={t}>{t}</option>)}
+                </select>
+                <label>Or your own topic</label>
+                <input placeholder="Any topic you are revising" value={s.customTopic} onChange={e => up({ customTopic: e.target.value })} />
+                <label>Explanation style</label>
+                <select value={s.style} onChange={e => up({ style: e.target.value })}>
+                  <option value="worked-example">Worked example</option>
+                  <option value="analogy">Analogy first</option>
+                  <option value="step-by-step">Step by step</option>
+                  <option value="visual">Visual picture</option>
+                </select>
+                <label>Calendar constraint (optional)</label>
+                <input placeholder="Lectures till 4pm" value={s.calendar} onChange={e => up({ calendar: e.target.value })} />
+              </div>
+              <div className="card">
+                <h3>Quick knowledge check</h3>
+                {DIAGNOSTIC.map((q, i) => (
+                  <div key={i}>
+                    <p className="small"><b>{i + 1}.</b> {q.q}</p>
+                    <div className="row">{q.options.map((o, j) => (
+                      <button key={j} className={`btn ${s.diagAnswers[i] === j ? 'lime' : 'ghost'}`}
+                        onClick={() => up({ diagAnswers: { ...s.diagAnswers, [i]: j } })}>{o}</button>
+                    ))}</div>
+                  </div>
+                ))}
+                <p className="muted small">Diagnostic score: {diagScore}/{DIAGNOSTIC.length}</p>
+                <label>Confidence on {topic || 'your topic'}: {s.confidence}/5</label>
+                <input type="range" min="1" max="5" value={s.confidence} onChange={e => up({ confidence: +e.target.value })} />
+              </div>
+              <div className="card">
+                <h3>Your actual constraints</h3>
+                <label>Energy: {s.energy}/5</label>
+                <input type="range" min="1" max="5" value={s.energy} onChange={e => up({ energy: +e.target.value })} />
+                <label>Sleep last night: {s.sleep}h</label>
+                <input type="range" min="0" max="12" value={s.sleep} onChange={e => up({ sleep: +e.target.value })} />
+                <label>Stress: {s.stress}/5</label>
+                <input type="range" min="1" max="5" value={s.stress} onChange={e => up({ stress: +e.target.value })} />
+                <label>Time available: {s.timeAvailable} min</label>
+                <input type="range" min="10" max="90" step="5" value={s.timeAvailable} onChange={e => up({ timeAvailable: +e.target.value })} />
+                <p className="muted small">{!s.course.trim() || !topic ? 'Add your course and topic, then use Build my plan below.' : 'Ready. Use Build my plan below — it stays near your thumb.'}</p>
+              </div>
+            </div>
+            <div className="card material-card" style={{ marginTop: 16 }}>
+              <h3>Bring your material</h3>
+              {renderMaterialField()}
+            </div>
+            {s.plan && (
+              <div className="card dark" style={{ marginTop: 16 }}>
+                <div className="kicker" style={{ color: '#bdbdc4' }}>Your first plan · {s.course}</div>
+                <div className="big">{s.plan.minutes} min · {s.plan.intensity}</div>
+                <p>{topic} · {s.plan.gapFocus} focus · {s.style} explanations{s.plan.recovery ? ` · then ${s.plan.recovery.minutes} min recovery` : ''}</p>
+                <ul className="why">{s.plan.why.map((w, i) => <li key={i}>{w}</li>)}</ul>
+                {s.plan.burnoutRisk !== 'steady' && <p><span className="pill lime">Burnout watch: {s.plan.burnoutRisk}</span> Intensity dialled down. Recovery is part of the plan.</p>}
+              </div>
+            )}
+          </section>
+          <section id="onboard-circle">
+            <div className="section-no">STEP 2 — CIRCLE</div><h2 className="mega">Create your first circle</h2>
+            <p className="sub">Your circle starts empty. You get a room code; classmates who open StudyPulse and enter it appear here for real.</p>
+            <div className="grid">
+              <div className="card lime">
+                <h3>New circle</h3>
+                <p>Start one for {s.course || 'your course'} · {topic || 'your topic'}. Invite 2–4 people.</p>
+                <p className="muted small">{s.plan ? 'Ready. Use Create my circle below to get your room code.' : 'Build your plan above first.'}</p>
+              </div>
+              <div className="card">
+                <h3>Join with a code</h3>
+                <label>Room code from a classmate</label>
+                <input placeholder="e.g. K7QX2M" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())} />
+                <button className="btn lime" disabled={!s.plan || !joinCode.trim()} onClick={() => joinCircle()}>Join circle</button>
+              </div>
+            </div>
+          </section>
+          <footer>Secondary actions live in the side menu — tap ☰ any time.</footer>
+        </div>
+      </>
+    );
+  }
+
+  // ---------- Dashboard ----------
+  const primary =
+    tab === 'today' ? (s.plan
+      ? { label: 'Go to your circle', sub: peerCount ? `${peerCount} peer${peerCount === 1 ? '' : 's'} waiting` : 'Share your room code', onClick: () => navTo('circle') }
+      : { label: 'Build my plan', sub: 'For the day you actually have', onClick: makePlan })
+    : tab === 'circle' ? (s.plan
+      ? { label: 'Start session together', sub: `${s.plan.minutes} min · ${s.plan.intensity}`, onClick: () => startSession(false) }
+      : { label: 'Start 60s session', sub: 'Build a plan for longer', onClick: () => startSession(true) })
+    : tab === 'session' ? (sessionActive
+      ? { label: 'Finish session', sub: 'Save reflection + progress', onClick: completeSession }
+      : { label: s.plan ? `Start ${s.plan.minutes} min session` : 'Start 60s session', sub: topic || 'Your topic', onClick: () => startSession(!s.plan) })
+    : tab === 'board' ? (stuck.trim()
+      ? { label: 'Ask the circle', sub: 'Post what you are stuck on', onClick: async () => { if (s.joined) await circleCall('message', { text: `I'm stuck on: ${stuck}`, kind: 'stuck' }); up({ resources: [{ id: 'stuck-' + Date.now(), kind: 'stuck', title: `Stuck: ${stuck}`, topic, by: s.profile.name }, ...s.resources] }); setStuck(''); } }
+      : { label: resTitle.trim() ? 'Add to board' : 'Add a resource', sub: resTitle.trim() ? resKind : 'Past question, note or pitfall', onClick: async () => { if (!resTitle.trim()) { document.getElementById('resource-title')?.focus(); scrollToId('board-add'); return; } const item = { kind: resKind, title: resTitle, topic }; if (s.joined) await circleCall('resource', item); up({ resources: [{ id: 'r-' + Date.now(), ...item, by: s.profile.name }, ...s.resources] }); setResTitle(''); } })
+    : { label: summary.sessions ? 'Start next session' : 'Go to your circle', sub: summary.sessions ? 'Keep the streak alive' : 'Finish your first session', onClick: () => navTo('circle') };
+  return (
+    <>
+      {renderChrome(primary)}
+      <div className="wrap app-wrap" key={tab}>
+        {demoMode && <div className="demo-banner">Demo mode: labelled demo peers and sample resources. <a href={typeof window !== 'undefined' ? window.location.pathname : '/'}>Exit demo, open the real empty app</a></div>}
+
+        {/* ---- Restructured dashboard: greeting, reality, pulse, plan ---- */}
+        <div className="dash-head">
+          <div>
+            <div className="kicker">{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} · {s.course || 'Your course'}</div>
+            <h1 className="dash-greeting">{greeting}, {firstName}.</h1>
+            <p className="dash-focus">
+              {topic
+                ? <>One focus today: <b>{topic}</b>. {peerCount === 0 ? 'Your circle is waiting for its first classmates.' : `${peerCount} classmate${peerCount === 1 ? '' : 's'} studying with you.`}</>
+                : 'Set one focus topic and your circle does the rest.'}
+            </p>
+          </div>
+          <div className="reality-strip" aria-label="Today's reality">
+            <div><span>Energy</span><b>{s.energy}/5</b></div>
+            <div><span>Sleep</span><b>{s.sleep}h</b></div>
+            <div><span>Stress</span><b>{s.stress}/5</b></div>
+            <div><span>Time</span><b>{s.timeAvailable}m</b></div>
+          </div>
+        </div>
+
+        <div className="dash-grid">
+          <div className="card dark pulse-card">
+            <div className="pulse-card-head">
+              <div>
+                <div className="kicker" style={{ color: '#a7a7ae' }}>Circle pulse</div>
+                <div className="pulse-headline">{allMembers.length ? `${pulse}%` : '0 members'}</div>
+                <p className="small" style={{ color: '#c9c9cf' }}>
+                  {allMembers.length === 0 ? 'Nobody here yet. Share your room code and start together.'
+                    : peerCount === 0 ? 'Just you so far. Share your room code — peers appear the moment they join.'
+                    : `${allMembers.filter(m => m.progress >= 100).length}/${allMembers.length} finished · average progress`}
+                </p>
+                {s.circleCode && <span className="pill lime">Code {s.circleCode}</span>}
+              </div>
+              <div className="pulse-stage pulse-stage-sm" role="img" aria-label={`Circle pulse: ${allMembers.length} members, average progress ${pulse} percent`}>
+                <div className="pulse-ring" />
+                <div className="pulse-core"><b>{allMembers.length ? `${pulse}%` : '0'}</b><span>{allMembers.length ? 'pulse' : 'members yet'}</span></div>
+                {allMembers.slice(0, 5).map((m, i, arr) => {
+                  const a = (i / Math.max(1, arr.length)) * Math.PI * 2 - Math.PI / 2;
+                  return <div key={m.id} className={`orbit-node ${m.demo ? 'demo' : ''}`} style={{ left: `${50 + 38 * Math.cos(a)}%`, top: `${50 + 38 * Math.sin(a)}%` }}>
+                    <span className="live" />{m.name.replace(' (you)', '')}<small>{m.progress}%</small>
+                  </div>;
+                })}
+                {allMembers.length === 0 && <div className="orbit-node empty-node" style={{ left: '50%', top: '12%' }}>Empty<small>invite peers</small></div>}
+              </div>
+            </div>
+            <svg className="ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" /></svg>
+          </div>
+
+          <div className="dash-side">
+            {s.plan ? (
+              <div className="card plan-card">
+                <div className="kicker">Adaptive plan · {s.course || 'today'}</div>
+                <div className="plan-minutes">{s.plan.minutes}<span>min</span> · {s.plan.intensity}</div>
+                <p className="small muted">{topic} · {s.plan.gapFocus} focus{s.plan.recovery ? ` · then ${s.plan.recovery.minutes} min recovery` : ''}</p>
+                <ul className="why">{s.plan.why.slice(0, 3).map((w, i) => <li key={i}>{w}</li>)}</ul>
+                {s.plan.burnoutRisk !== 'steady' && <p><span className="pill lime">Burnout watch: {s.plan.burnoutRisk}</span></p>}
+              </div>
+            ) : (
+              <div className="card empty-card plan-card">
+                <div className="kicker">Adaptive plan</div>
+                <h3>No plan yet</h3>
+                <p className="muted">Set today&apos;s reality below and build a session your actual day can carry.</p>
+              </div>
+            )}
+            <div className="card summary-card">
+              <div className="kicker">Daily summary</div>
+              {summary.sessions === 0 ? (
+                <p className="muted" style={{ margin: '10px 0 0' }}>Nothing finished yet — honest empty. Your first completed session starts the summary, streak and gap closure.</p>
+              ) : (
+                <div className="summary-stats">
+                  <div><b>{todaySessions.length}</b><span>sessions today</span></div>
+                  <div><b>{todayMinutes}m</b><span>studied today</span></div>
+                  <div><b>{summary.streak}</b><span>day streak</span></div>
+                  <div><b>{scoreAfter != null ? `${scoreAfter}%` : '—'}</b><span>latest practice</span></div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {tab === 'today' && (
+          <section>
+            <div className="section-no">01 — TODAY</div><h2 className="mega">Reality, gaps, circle</h2>
+            <p className="sub">Update energy, sleep, stress and time. The plan adapts to the day you actually have — not a fantasy timetable.</p>
+            <div className="grid">
+              <div className="card">
+                <label>Course</label>
+                <input value={s.course} onChange={e => up({ course: e.target.value })} />
+                <label>Topic focus</label>
+                <select value={s.topic} onChange={e => up({ topic: e.target.value })}>
+                  <option value="">Choose a topic…</option>
+                  {TOPICS.map(t => <option key={t}>{t}</option>)}
+                </select>
+                <label>Or your own topic</label>
+                <input value={s.customTopic} onChange={e => up({ customTopic: e.target.value })} />
+                <label>Explanation style</label>
+                <select value={s.style} onChange={e => up({ style: e.target.value })}>
+                  <option value="worked-example">Worked example</option>
+                  <option value="analogy">Analogy first</option>
+                  <option value="step-by-step">Step by step</option>
+                  <option value="visual">Visual picture</option>
+                </select>
+                <label>Confidence: {s.confidence}/5</label>
+                <input type="range" min="1" max="5" value={s.confidence} onChange={e => up({ confidence: +e.target.value })} />
+              </div>
+              <div className="card">
+                <h3>Constraints today</h3>
+                <label>Energy: {s.energy}/5</label>
+                <input type="range" min="1" max="5" value={s.energy} onChange={e => up({ energy: +e.target.value })} />
+                <label>Sleep last night: {s.sleep}h</label>
+                <input type="range" min="0" max="12" value={s.sleep} onChange={e => up({ sleep: +e.target.value })} />
+                <label>Stress: {s.stress}/5</label>
+                <input type="range" min="1" max="5" value={s.stress} onChange={e => up({ stress: +e.target.value })} />
+                <label>Time available: {s.timeAvailable} min</label>
+                <input type="range" min="10" max="90" step="5" value={s.timeAvailable} onChange={e => up({ timeAvailable: +e.target.value })} />
+                <button className="btn lime" onClick={makePlan}>Rebuild my plan</button>
+              </div>
+              {s.plan ? (
+                <div className="card dark">
+                  <div className="kicker" style={{ color: '#bdbdc4' }}>Plan · {s.course}</div>
+                  <div className="big">{s.plan.minutes} min · {s.plan.intensity}</div>
+                  <p>{topic} · {s.plan.gapFocus} focus{s.plan.recovery ? ` · then ${s.plan.recovery.minutes} min recovery` : ''}</p>
+                  <ul className="why">{s.plan.why.map((w, i) => <li key={i}>{w}</li>)}</ul>
+                  {s.plan.burnoutRisk !== 'steady' && <p><span className="pill lime">Burnout watch: {s.plan.burnoutRisk}</span></p>}
+                </div>
+              ) : (
+                <div className="card empty-card"><h3>No plan yet</h3><p className="muted">Set your constraints and build a realistic plan.</p></div>
+              )}
+              <div className="card gap-card">
+                <h3>Where the gap is</h3>
+                <p className="muted small">Bigger bar, bigger gap to close. Only your real answers count.</p>
+                {gapBars.map(g => (
+                  <div className="gap-row" key={g.label}>
+                    <div className="gap-head"><b>{g.label}</b><span>{g.value != null ? `${g.value}%` : 'not measured'}</span></div>
+                    <div className="bar gap-bar"><i style={{ width: `${g.value ?? 0}%` }} /></div>
+                    <div className="muted small">{g.note}</div>
+                  </div>
+                ))}
+                {s.fuzzy && <p className="small" style={{ marginTop: 12 }}>Still fuzzy: <b>{s.fuzzy}</b></p>}
+              </div>
+              <div className="card activity-card">
+                <h3>Circle activity</h3>
+                {messages.length === 0 && allMembers.length <= 1 && (
+                  <div className="empty-mini"><b>Quiet for now.</b><span>{s.circleCode ? `Share code ${s.circleCode}. Check-ins and finishes land here.` : 'Create a circle and activity lands here.'}</span></div>
+                )}
+                {allMembers.slice(0, 4).map(m => (
+                  <div className="activity-row" key={m.id}>
+                    <div className={`avatar ${m.demo ? 'demo' : ''}`}>{m.name[0]}</div>
+                    <div className="grow"><b>{m.name}</b><div className="small muted"><span className={`dot ${m.online ? '' : 'off'}`} />{m.status} · {m.progress}%</div></div>
+                  </div>
+                ))}
+                {messages.slice(-3).map(m => <div className="msg" key={m.id}><b>{m.from}</b> <span className="muted small">{new Date(m.at).toLocaleTimeString()}</span><br />{m.text}</div>)}
+              </div>
+              <div className="card material-card">
+                <h3>Your material</h3>
+                {renderMaterialField()}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {tab === 'circle' && (
+          <section>
+            <div className="section-no">02 — CIRCLE</div><h2 className="mega">Accountability circle</h2>
+            <p className="sub">2–5 students, same topic, start together. Only real people who enter your room code appear here{demoMode ? ', plus labelled demo peers in demo mode' : ''}.</p>
+            <div className="grid">
+              <div className="card">
+                {s.joined && s.circleCode ? <>
+                  <label>Your room code — share it</label>
+                  <div className="room-code">{s.circleCode}</div>
+                  <button className="btn lime" onClick={async () => {
+                    const text = `Join my StudyPulse circle for ${s.course} ${topic}. Room code: ${s.circleCode}`;
+                    try { await navigator.clipboard.writeText(text); setCopied(true); } catch {}
+                  }}>{copied ? 'Invite copied' : 'Copy invite'}</button>
+                  {typeof navigator !== 'undefined' && navigator.share && (
+                    <button className="btn ghost" onClick={() => navigator.share({ title: 'StudyPulse circle', text: `Join my StudyPulse circle. Room code: ${s.circleCode}`, url: window.location.href }).catch(() => {})}>Share invite</button>
+                  )}
+                  <p><span className="dot" />You are in. {peerCount === 0 ? 'Waiting for peers — nobody else has joined yet.' : `${peerCount} peer${peerCount === 1 ? '' : 's'} here.`}</p>
+                </> : <>
+                  <h3>No circle yet</h3>
+                  <p className="muted">Create one and invite classmates, or join with their code.</p>
+                  <button className="btn lime" onClick={createCircle}>Create a circle</button>
+                  <label>Join with room code</label>
+                  <input placeholder="e.g. K7QX2M" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())} />
+                  <button className="btn" disabled={!joinCode.trim()} onClick={() => joinCircle()}>Join circle</button>
+                </>}
+                <label>Check-in message</label>
+                <input placeholder="In. Phone on silent, 25 minutes." value={s.checkin} onChange={e => up({ checkin: e.target.value })} />
+                <p className="muted small">Start from the floating button below. Short 60-second session lives in the side menu.</p>
+              </div>
+              <div className="card">
+                <h3>Who is here</h3>
+                {allMembers.length === 0 && <div className="empty-card"><p className="muted">Nobody here yet. Create or join a circle above.</p></div>}
+                {allMembers.map(m => (
+                  <div className="member" key={m.id}>
+                    <div className={`avatar ${m.demo ? 'demo' : ''}`}>{m.name[0]}</div>
+                    <div className="grow">
+                      <b>{m.name}</b> {m.demo && <span className="pill">demo peer</span>}
+                      <div className="small muted"><span className={`dot ${m.online ? '' : 'off'}`} />{m.status} · {m.topic}</div>
+                      {m.checkin && <div className="small">“{m.checkin}”</div>}
+                      <div className="bar limebar"><i style={{ width: `${m.progress}%` }} /></div>
+                      <div className="small muted">{m.progress}% through session</div>
+                    </div>
+                  </div>
+                ))}
+                {s.joined && peerCount === 0 && <p className="muted small">Waiting for peers. Share code <b>{s.circleCode}</b> — they appear here the moment they join.</p>}
+              </div>
+              <div className="card">
+                <h3>Circle check-ins</h3>
+                {messages.length === 0 && <p className="muted small">No messages yet. Send the first gentle check-in.</p>}
+                {messages.map(m => <div className="msg" key={m.id}><b>{m.from}</b> <span className="muted small">{new Date(m.at).toLocaleTimeString()}</span><br />{m.text}</div>)}
+                <label>Message / gentle nudge</label>
+                <input placeholder="Still with us? Two minutes to the break." value={msgText} onChange={e => setMsgText(e.target.value)} />
+                <button className="btn" disabled={!s.joined || !msgText.trim()}
+                  onClick={async () => { await circleCall('message', { text: msgText }); setMsgText(''); }}>Send check-in</button>
+                {!s.joined && <p className="muted small">Join a circle to message.</p>}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {tab === 'session' && (
+          <section>
+            <div className="section-no">03 — SESSION</div><h2 className="mega">Micro-session</h2>
+            <p className="sub">Explain → Practice → Reflect. Difficulty adapts to your answers. Your circle can see your progress pulse.</p>
+            <div className="grid">
+              <div className="card dark">
+                <div className="kicker" style={{ color: '#bdbdc4' }}>{topic || 'Your topic'} · {s.plan?.intensity || 'short'} intensity</div>
+                <div className="timer-ring">
+                  <svg viewBox="0 0 200 200" width="100%" height="100%" aria-hidden="true">
+                    <circle cx="100" cy="100" r="88" fill="none" stroke="#333338" strokeWidth="12" />
+                    <circle cx="100" cy="100" r="88" fill="none" stroke="#d7fb6e" strokeWidth="12" strokeLinecap="round"
+                      strokeDasharray={2 * Math.PI * 88} strokeDashoffset={2 * Math.PI * 88 * (1 - myProgress / 100)} />
+                  </svg>
+                  <div className="timer">{timer ? mmss : '00:00'}</div>
+                </div>
+                <div className="bar limebar"><i style={{ width: `${myProgress}%` }} /></div>
+                <p className="small">{allMembers.length ? `Circle: ${allMembers.filter(m => m.progress >= 100).length}/${allMembers.length} finished · you ${myProgress}%` : 'Solo for now — invite peers from the Circle tab.'}</p>
+                {timer && timer.pausedLeft == null && <button className="btn lime" onClick={() => setTimer({ ...timer, pausedLeft: rem })}>Pause</button>}
+                {timer && timer.pausedLeft != null && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
+                {!timer && <p className="small">Start from the floating button below — near your thumb, like Studypath.</p>}
+                {s.plan?.recovery && <p className="small">After: {s.plan.recovery.minutes} min recovery. {s.plan.recovery.suggestion}</p>}
+              </div>
+              <div className="card">
+                <h3>1 · Explain ({s.style})</h3>
+                <p>{explain || 'Start a session to load your explanation.'}</p>
+                {explainMode && <span className="pill">{explainMode}</span>}
+                <h3 style={{ marginTop: 22 }}>2 · Practice · difficulty {difficulty}/3</h3>
+                {question ? <>
+                  <p><b>{question.q}</b></p>
+                  {question.options.map((o, i) => (
+                    <button key={i} className={`opt ${picked != null && i === question.answer ? 'right' : picked === i ? 'wrong' : ''}`} onClick={() => answer(i)}>{o}</button>
+                  ))}
+                  {picked != null && <>
+                    <p>{picked === question.answer ? 'Correct. ' : 'Not quite. '}{question.why}</p>
+                    <button className="btn" onClick={() => nextQuestion(difficulty, answered)}>Next question (difficulty {difficulty})</button>
+                  </>}
+                  <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
+                </> : <p className="muted">Practice loads with the session.</p>}
+              </div>
+              <div className="card">
+                <h3>3 · Reflect</h3>
+                <label>What still feels fuzzy?</label>
+                <textarea rows="3" placeholder="The part I still cannot explain without notes…" value={s.fuzzy} onChange={e => up({ fuzzy: e.target.value })} />
+                <label>One line you will remember</label>
+                <textarea rows="2" placeholder="The rule in my own words…" value={s.reflection} onChange={e => up({ reflection: e.target.value })} />
+                <p className="muted small">Your fuzzy point feeds your next plan focus. Honest beats impressive.</p>
+                <p className="muted small">{sessionActive ? 'Finish from the floating button below to save this reflection.' : 'Start a session first — progress only counts real sessions.'}</p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {tab === 'board' && (
+          <section>
+            <div className="section-no">04 — BOARD</div><h2 className="mega">Circle resource board</h2>
+            <p className="sub">Past questions, concise notes, common pitfalls. Say what you are stuck on; circle members see it.</p>
+            <div className="grid" id="board-add">
+              <div className="card">
+                <label>I am stuck on</label>
+                <input placeholder="The exact point where I got stuck" value={stuck} onChange={e => setStuck(e.target.value)} />
+                <p className="muted small">Type where you are stuck, then Ask the circle below.</p>
+                <label>Add resource</label>
+                <select value={resKind} onChange={e => setResKind(e.target.value)}>
+                  <option value="past-question">Past question</option>
+                  <option value="note">Concise note</option>
+                  <option value="pitfall">Common pitfall</option>
+                </select>
+                <input id="resource-title" style={{ marginTop: 10 }} placeholder="Title / question text" value={resTitle} onChange={e => setResTitle(e.target.value)} />
+                <p className="muted small">Add it with the floating button below.</p>
+              </div>
+              <div className="card" style={{ gridColumn: 'span 2' }}>
+                {resources.length === 0 && (
+                  <div className="empty-card">
+                    <h3>Board is empty</h3>
+                    <p className="muted">Add the first past question, note or pitfall for {topic || 'your topic'}. Your circle will thank you.</p>
+                  </div>
+                )}
+                {resources.map(r => (
+                  <div className="msg" key={r.id}>
+                    <span className={`pill ${r.kind === 'stuck' ? 'lime' : ''}`}>{r.kind}</span>
+                    <span className="pill">{r.topic}</span>
+                    <div><b>{r.title}</b></div>
+                    <div className="muted small">by {r.by}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {tab === 'progress' && (
+          <section>
+            <div className="section-no">05 — PROGRESS</div><h2 className="mega">Progress that respects the human</h2>
+            <p className="sub">Only sessions you actually finish count here. Nothing is pre-filled.</p>
+            {summary.sessions === 0 ? (
+              <div className="result-hero" style={{ marginBottom: 16 }}>
+                <div className="kicker">No sessions yet</div>
+                <div className="big">Your first<br />finish starts here.</div>
+                <p style={{ fontSize: 18, maxWidth: 560 }}>Complete one micro-session with your circle and this page becomes your streak, gap closure and energy trend.</p>
+              </div>
+            ) : (
+              <div className="result-hero" style={{ marginBottom: 16 }}>
+                <div className="kicker">Your result so far</div>
+                <div className="big">{summary.sessions} session{summary.sessions === 1 ? '' : 's'}.<br />{summary.streak}-day streak.</div>
+                <p style={{ fontSize: 18, maxWidth: 560 }}>You did not study harder. You studied with people, at an intensity your actual day could carry.</p>
+              </div>
+            )}
+            <div className="grid">
+              <div className="card lime"><div className="big">{summary.sessions}</div><p>Sessions completed</p></div>
+              <div className="card"><div className="big">{summary.streak}</div><p>Day streak with your circle</p></div>
+              <div className="card">
+                <div className="big">{scoreAfter != null && s.scoreBefore != null ? `${gapClosure(s.scoreBefore, scoreAfter)}%` : '—'}</div>
+                <p>Gap closure{scoreAfter != null && s.scoreBefore != null ? ` (${s.scoreBefore}% diagnostic → ${scoreAfter}% latest practice)` : ' — finish a session with practice to measure'}</p>
+              </div>
+              <div className="card">
+                <h3>Energy vs stress</h3>
+                {chartData.length === 0 ? (
+                  <p className="muted">No chart yet. It draws from your completed sessions — energy and stress you reported each time.</p>
+                ) : <>
+                  <svg viewBox="0 0 320 130" width="100%" role="img" aria-label="Energy and stress trend chart">
+                    {chartData.length > 1 && <polyline points={chartPts('energy')} fill="none" stroke="#171719" strokeWidth="3" />}
+                    {chartData.length > 1 && <polyline points={chartPts('stress')} fill="none" stroke="#77777f" strokeWidth="3" strokeDasharray="6 5" />}
+                    {chartData.map((d, i) => <g key={i}>
+                      <circle cx={20 + i * 46} cy={110 - d.energy * 18} r="4" fill="#171719" />
+                      <circle cx={20 + i * 46} cy={110 - d.stress * 18} r="4" fill="#77777f" />
+                      <text x={14 + i * 46} y="128" fontSize="11" fill="#77777f">{d.day}</text>
+                    </g>)}
+                  </svg>
+                  <span className="pill dark">— energy</span><span className="pill">- - stress</span>
+                </>}
+                {s.fuzzy && <p className="small" style={{ marginTop: 12 }}>Next focus from your reflection: <b>{s.fuzzy}</b></p>}
+              </div>
+            </div>
+            {summary.sessions > 0 && (
+              <div className="card" style={{ marginTop: 16 }}>
+                <h3>Session history</h3>
+                {[...s.sessionsList].reverse().map(x => (
+                  <div className="msg" key={x.id}>
+                    <b>{x.topic}</b> <span className="muted small">{new Date(x.at).toLocaleString()} · {x.minutes} min · {x.correct}/{x.answered} correct{x.score != null ? ` · ${x.score}%` : ''}</span>
+                    {x.fuzzy && <div className="small">Fuzzy: {x.fuzzy}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="muted small" style={{ marginTop: 18 }}>Export, sign out and reset live in the side menu.</p>
+          </section>
+        )}
+
+        <footer>
+          StudyPulse · Cosmo Hacks build · Solo entry by Eghosa · AI tools used for planning, code assistance and review; deterministic plan rules and circle logic are explainable in the README.
+          Local profile, no password. Circles use an in-memory MVP store; production path is Convex/Supabase realtime.
+        </footer>
+      </div>
+    </>
+  );
+}
