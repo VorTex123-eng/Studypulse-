@@ -3,8 +3,8 @@
 export default function MaterialField({ s, up, matStats, materialMsg, setMaterialMsg, handleMaterialFile }) {
   return (
       <div className="material-field">
-        <label>Notes or past questions</label>
-        <textarea rows="5" placeholder="Paste your notes or past questions here."
+        <label htmlFor="material-text">Notes or past questions</label>
+        <textarea id="material-text" rows="5" placeholder="Paste your notes or past questions here."
           value={s.materialText} onChange={e => { up({ materialText: e.target.value, materialSource: 'paste' }); setMaterialMsg(''); }} />
         <div className="material-row">
           <label className="file-btn">Upload text / PDF

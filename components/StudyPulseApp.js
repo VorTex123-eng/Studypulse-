@@ -1,11 +1,12 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { buildPlan, nextDifficulty } from '../lib/plan.js';
 import { DIAGNOSTIC, DEMO_PEERS, DEMO_RESOURCES, explainLocal, questionLocal } from '../lib/content.js';
 import { freshState, demoState, progressSummary, makeRoomCode } from '../lib/state.js';
 import { materialStats, extractPdfText } from '../lib/material.js';
+import { backendEnabled, backendMutation, backendQuery, backendUnavailable, sha256Hex, subscribeBackend } from '../lib/backend.js';
+import NotificationIsland from './NotificationIsland.js';
+import { freshIslandNotifications, notificationLabel, readSeenNotificationIds, rememberSeenNotificationIds } from '../lib/notifications.js';
 
 const KEY = 'studypulse-v2';
 const OLD_KEY = 'studypulse-v1';
@@ -13,13 +14,13 @@ const RUNTIME_KEY = 'studypulse-session-runtime';
 const MEMBER_KEY = 'studypulse-member-id';
 const BOOTED_KEY = 'studypulse-booted';
 const SECTION_IDS = ['today', 'circle', 'session', 'board', 'progress'];
+const PAGE_TITLES = { landing: 'StudyPulse', diagnostic: 'Diagnostic | StudyPulse', today: 'Today | StudyPulse', circle: 'Circle | StudyPulse', session: 'Session | StudyPulse', board: 'Board | StudyPulse', progress: 'Progress | StudyPulse' };
 
 
-// Shared shell: state, routing guards, header, drawer, bottom pill, floating button.
-// Each section screen lives in its own file under components/sections/ and is
-// passed in as Page by its route file (app/today/page.js and so on).
+// Shared shell: state, guards, header, drawer, bottom pill, floating button.
+// Static export writes connected HTML files (today.html, circle.html, ...).
+// Navigation deliberately loads those .html files; state is persisted first.
 export default function StudyPulseApp({ section = 'landing', Page }) {
-  const router = useRouter();
   const tab = SECTION_IDS.includes(section) ? section : 'today';
   const [s, setS] = useState(freshState);
   const [loaded, setLoaded] = useState(false);
@@ -46,6 +47,12 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [materialMsg, setMaterialMsg] = useState('');
+  const [diagnosticSaveMsg, setDiagnosticSaveMsg] = useState('');
+  const [boardMsg, setBoardMsg] = useState('');
+  const [circleMsg, setCircleMsg] = useState('');
+  const [circleData, setCircleData] = useState(null);
+  const [islandQueue, setIslandQueue] = useState([]);
+  const seenNotificationsRef = useRef(null);
   const [navOpen, setNavOpen] = useState(false);
   const [booting, setBooting] = useState(true);
   const [runtimeLoaded, setRuntimeLoaded] = useState(false);
@@ -57,7 +64,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const explainRequestedRef = useRef('');
 
   useEffect(() => {
-    const demo = new URLSearchParams(window.location.search).get('demo') === 'true';
+    const params = new URLSearchParams(window.location.search); const demo = params.get('demo') === 'true'; const inviteCode = (params.get('join') || '').toUpperCase().replace(/[^A-Z0-9]/g,''); if (inviteCode) setJoinCode(inviteCode);
     setDemoMode(demo);
     if (demo) {
       const d = demoState();
@@ -73,7 +80,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       const savedMember = sessionStorage.getItem(MEMBER_KEY);
       if (savedMember) memberId.current = savedMember;
       else sessionStorage.setItem(MEMBER_KEY, memberId.current);
-      const runtime = JSON.parse(sessionStorage.getItem(RUNTIME_KEY) || 'null');
+      const runtime = JSON.parse(localStorage.getItem(RUNTIME_KEY) || 'null');
       if (runtime && runtime.demo === demo) {
         setTimer(runtime.timer || null);
         setSessionActive(Boolean(runtime.sessionActive));
@@ -90,36 +97,106 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setLoaded(true);
   }, []);
   useEffect(() => { if (loaded && !demoMode) localStorage.setItem(KEY, JSON.stringify(s)); }, [s, loaded, demoMode]);
-  const routeFor = (id) => `/${id}${demoMode ? '?demo=true' : ''}`;
-  function goTab(id) {
-    intentionalNavRef.current = routeFor(id);
-    router.push(routeFor(id));
+  useEffect(() => {
+    if (!loaded) return undefined;
+    seenNotificationsRef.current = readSeenNotificationIds(localStorage);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('islandDemo') !== '1') return undefined;
+    const onDemo = (event) => {
+      const notes = Array.isArray(event.detail) ? event.detail : [event.detail];
+      setIslandQueue(prev => {
+        const ids = new Set(prev.map(n => n.id));
+        return [...prev, ...notes.filter(n => n?.id && !ids.has(n.id))];
+      });
+    };
+    window.addEventListener('studypulse:island-demo', onDemo);
+    return () => window.removeEventListener('studypulse:island-demo', onDemo);
+  }, [loaded]);
+  const backendSyncedRef = useRef('');
+  // Set when Convex is enabled but unreachable or functions are not pushed
+  // yet. Circle flows then use the temporary /api/circle sync and say so.
+  const backendDownRef = useRef(false);
+  useEffect(() => {
+    if (!loaded || demoMode || !s.profile || !backendEnabled()) return;
+    const syncKey = `${s.profile.name}|${s.profile.email || ''}|${s.profile.guest}`;
+    if (backendSyncedRef.current === syncKey) return;
+    backendSyncedRef.current = syncKey;
+    (async () => {
+      try {
+        await backendMutation('identity:ensureGuest', { name: s.profile.name, email: s.profile.email || undefined, isGuest: Boolean(s.profile.guest) });
+        const server = await backendQuery('study:getMyState');
+        if (!server) return;
+        setS(prev => {
+          const byId = new Map(prev.sessionsList.map(x => [x.id, x]));
+          for (const session of server.sessions || []) if (!byId.has(session.id)) byId.set(session.id, session);
+          const sessionsList = [...byId.values()].sort((a, b) => a.at - b.at);
+          const diagnostic = server.diagnostic;
+          const useDiagnostic = diagnostic && (!prev.diagnosticSavedAt || diagnostic.savedAt > prev.diagnosticSavedAt);
+          return {
+            ...prev,
+            sessionsList,
+            ...(useDiagnostic ? {
+              course: diagnostic.course, topic: diagnostic.topic, customTopic: diagnostic.customTopic,
+              style: diagnostic.style, confidence: diagnostic.confidence, energy: diagnostic.energy,
+              sleep: diagnostic.sleep, stress: diagnostic.stress, timeAvailable: diagnostic.timeAvailable,
+              calendar: diagnostic.calendar, diagAnswers: diagnostic.answers || {},
+              scoreBefore: diagnostic.scoreBefore ?? prev.scoreBefore,
+              plan: diagnostic.plan || prev.plan, diagnosticSavedAt: diagnostic.savedAt,
+            } : {}),
+          };
+        });
+      } catch {
+        backendSyncedRef.current = '';
+        setCircleMsg('Backend sync could not start. Your device copy still works.');
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, demoMode, s.profile]);
+  useEffect(() => { document.title = PAGE_TITLES[section] || 'StudyPulse'; }, [section]);
+  useEffect(() => {
+    const onPageShow = (event) => { if (event.persisted) window.location.reload(); };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+  const routeFor = (id) => `/${id}.html${demoMode ? '?demo=true' : ''}`;
+  const landingFor = (hash = '') => `/index.html${demoMode ? '?demo=true' : ''}${hash}`;
+  function persistState(nextState = s) {
+    if (!demoMode) {
+      try { localStorage.setItem(KEY, JSON.stringify(nextState)); } catch {}
+    }
   }
-  // Route guards and old hash links. Each section is a real route file:
-  // app/today, app/circle, app/session, app/board, app/progress.
+  function goTab(id, nextState = s) {
+    persistState(nextState);
+    intentionalNavRef.current = routeFor(id);
+    window.location.assign(routeFor(id));
+  }
+  function replacePage(url) {
+    intentionalNavRef.current = url;
+    window.location.replace(url);
+  }
+  // Guards and old hash links. The browser address stays on the actual
+  // exported file: /index.html, /diagnostic.html, /today.html, and so on.
   useEffect(() => {
     if (!loaded || intentionalNavRef.current) return;
     const hash = window.location.hash.replace('#', '');
     if (SECTION_IDS.includes(hash) && section !== hash) {
-      router.replace(routeFor(hash));
+      replacePage(routeFor(hash));
       return;
     }
     if (section === 'landing' && s.profile) {
-      router.replace(s.onboarded ? routeFor('today') : '/diagnostic');
+      replacePage(routeFor('today'));
     } else if (section === 'diagnostic') {
-      if (!s.profile) router.replace('/');
-      else if (s.onboarded) router.replace(routeFor('today'));
+      if (!s.profile) replacePage(landingFor());
     } else if (SECTION_IDS.includes(section)) {
-      if (!s.profile) router.replace('/');
-      else if (!s.onboarded) router.replace('/diagnostic');
+      if (!s.profile) replacePage(landingFor());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, section, s.profile, s.onboarded, demoMode]);
+  }, [loaded, section, s.profile, demoMode]);
   // Session runtime survives moving between dedicated route files.
   useEffect(() => {
     if (!loaded || !runtimeLoaded) return;
     try {
-      sessionStorage.setItem(RUNTIME_KEY, JSON.stringify({
+      localStorage.setItem(RUNTIME_KEY, JSON.stringify({
         demo: demoMode, timer, sessionActive, explain, explainMode,
         question, picked, difficulty, answered, correctCount,
       }));
@@ -128,12 +205,10 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   useEffect(() => {
     if (!loaded) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let alreadyBooted = false;
-    try { alreadyBooted = sessionStorage.getItem(BOOTED_KEY) === '1'; } catch {}
     const t = setTimeout(() => {
       setBooting(false);
       try { sessionStorage.setItem(BOOTED_KEY, '1'); } catch {}
-    }, reduced || alreadyBooted ? 80 : 720);
+    }, reduced ? 80 : 450);
     return () => clearTimeout(t);
   }, [loaded]);
   useEffect(() => {
@@ -187,6 +262,31 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   async function circleCall(action, extra = {}, codeOverride) {
     const code = codeOverride || s.circleCode;
     if (!code) return null;
+    if (backendEnabled() && !demoMode && !backendDownRef.current) {
+      try {
+        await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+        if (action === 'join') return await backendMutation('circles:joinCircle', { code });
+        if (action === 'heartbeat') return await backendMutation('circles:heartbeat', {
+          code, status: timer ? 'studying' : 'ready', topic, progress: myProgress, checkin: s.checkin,
+        });
+        if (action === 'message') return await backendMutation('circles:sendMessage', {
+          code, kind: extra.kind === 'encouragement' ? 'encourage' : (extra.kind || 'chat'), text: extra.text || '', ...(extra.targetUserId ? { targetUserId: extra.targetUserId } : {}),
+        });
+        if (action === 'resource') return await backendMutation('board:addResource', {
+          code, kind: extra.kind || 'note', title: extra.title || '', topic: extra.topic || topic,
+        });
+        return null;
+      } catch (error) {
+        if (!backendUnavailable(error)) {
+          setCircleMsg(error?.message || 'Circle could not sync just now. Your page still works.');
+          return null;
+        }
+        // Functions not deployed yet or backend unreachable: fall through
+        // to the temporary sync below instead of breaking the circle.
+        backendDownRef.current = true;
+        setCircleMsg('Live backend is not ready yet, so this circle is using temporary sync.');
+      }
+    }
     try {
       const r = await fetch('/api/circle', {
         method: 'POST', headers: { 'content-type': 'application/json' },
@@ -195,22 +295,104 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       const d = await r.json();
       if (d.members) { setMembers(d.members); setMessages(d.messages || []); setServerResources(d.resources || []); }
       return d;
-    } catch { return null; }
+    } catch { setCircleMsg('Circle could not sync just now. Your page still works. Try again in a moment.'); return null; }
+  }
+  async function markIslandRead(notification) {
+    if (!notification?.id || notification.demo || demoMode || !backendEnabled() || backendDownRef.current) return;
+    const code = notification.code || s.circleCode;
+    if (!code) return;
+    try {
+      await backendMutation('circles:markNotificationRead', { code, notificationId: notification.id });
+    } catch (error) {
+      // Older deployed functions only support marking the circle read.
+      if (backendUnavailable(error)) {
+        try { await backendMutation('circles:markNotificationsRead', { code }); } catch {}
+      }
+    }
+  }
+  function dismissIsland(notification) {
+    setIslandQueue(prev => prev.filter(n => n.id !== notification.id));
+    markIslandRead(notification);
+  }
+  function joinIsland(notification) {
+    setIslandQueue(prev => prev.filter(n => n.id !== notification.id));
+    markIslandRead(notification);
+    if (sessionActive) goTab('session');
+    else startSession(!s.plan);
+  }
+  async function circleAction(path, args = {}, success = '') {
+    if (!backendEnabled() || demoMode || backendDownRef.current) { setCircleMsg('This needs the live backend. Temporary sync cannot do it yet.'); return null; }
+    try {
+      await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+      const result = await backendMutation(path, { code: s.circleCode, ...args });
+      if (success) setCircleMsg(success);
+      if (result?.code && result.code !== s.circleCode) up({ circleCode: result.code });
+      if (result?.left || result?.deleted) up({ joined: false, circleCode: '' });
+      return result;
+    } catch (error) { setCircleMsg(error?.message || 'Circle action could not sync just now.'); return null; }
   }
   useEffect(() => {
-    if (!s.joined || !s.circleCode) return;
+    if (!s.joined || !s.circleCode || demoMode) return;
+    let unsubscribe = null;
+    let cancelled = false;
     circleCall('heartbeat');
-    const iv = setInterval(async () => {
-      try {
-        const r = await fetch(`/api/circle?code=${encodeURIComponent(s.circleCode)}`);
-        const d = await r.json();
-        if (d.members) { setMembers(d.members); setMessages(d.messages || []); setServerResources(d.resources || []); }
-      } catch {}
-      circleCall('heartbeat');
-    }, 4000);
-    return () => clearInterval(iv);
+    let pollIv = null;
+    const startPolling = () => {
+      if (pollIv) return;
+      pollIv = setInterval(async () => {
+        try {
+          const r = await fetch(`/api/circle?code=${encodeURIComponent(s.circleCode)}`);
+          const d = await r.json();
+          if (d.members) { setMembers(d.members); setMessages(d.messages || []); setServerResources(d.resources || []); }
+        } catch {}
+        circleCall('heartbeat');
+      }, 4000);
+    };
+    if (backendEnabled() && !backendDownRef.current) {
+      subscribeBackend('circles:getCircle', { code: s.circleCode }, (d) => {
+        if (cancelled || !d) return;
+        setMembers((d.members || []).map(m => ({ ...m, online: Date.now() - m.lastSeenAt < 45000 })));
+        setMessages(d.messages || []);
+        setServerResources(d.resources || []);
+        setCircleData(d);
+        const notes = d.notifications || [];
+        if (seenNotificationsRef.current === null) seenNotificationsRef.current = readSeenNotificationIds(localStorage);
+        const fresh = freshIslandNotifications(notes, seenNotificationsRef.current, { muted: Boolean(d.me?.muted) });
+        if (fresh.length) {
+          fresh.forEach(n => seenNotificationsRef.current.add(n.id));
+          rememberSeenNotificationIds(localStorage, seenNotificationsRef.current);
+          const queued = fresh.map(n => ({ ...n, code: s.circleCode }));
+          setIslandQueue(prev => {
+            const ids = new Set(prev.map(n => n.id));
+            return [...prev, ...queued.filter(n => !ids.has(n.id))];
+          });
+          if ('Notification' in window && Notification.permission === 'granted') {
+            fresh.forEach(n => {
+              try { new Notification('StudyPulse circle', { body: `${notificationLabel(n)}: ${n.text}`, tag: `studypulse-${n.id}` }); } catch {}
+            });
+          }
+        }
+      }, (error) => {
+        if (backendUnavailable(error)) {
+          backendDownRef.current = true;
+          setCircleMsg('Live backend is not ready yet, so this circle is using temporary sync.');
+          startPolling();
+        } else {
+          setCircleMsg('Circle live sync paused. Your page still works.');
+        }
+      })
+        .then(fn => { if (cancelled) fn?.(); else unsubscribe = fn; })
+        .catch((error) => {
+          if (backendUnavailable(error)) { backendDownRef.current = true; startPolling(); }
+          else setCircleMsg('Circle live sync paused. Your page still works.');
+        });
+      const iv = setInterval(() => circleCall('heartbeat'), 15000);
+      return () => { cancelled = true; unsubscribe?.(); clearInterval(iv); if (pollIv) clearInterval(pollIv); };
+    }
+    startPolling();
+    return () => { if (pollIv) clearInterval(pollIv); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s.joined, s.circleCode]);
+  }, [s.joined, s.circleCode, demoMode]);
   useEffect(() => {
     const iv = setInterval(() => { setNowTick(Date.now()); setDemoTick(t => t + 1); }, 1000);
     return () => clearInterval(iv);
@@ -226,26 +408,30 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const profile = { name, email: signin.email.trim(), guest: false, createdAt: Date.now() };
     // A different person on this device starts empty; same name resumes.
     const returning = !(s.lastProfileName && s.lastProfileName !== name);
-    if (!returning) setS({ ...freshState(), profile, lastProfileName: name });
-    else up({ profile, lastProfileName: name });
-    intentionalNavRef.current = returning && s.onboarded ? '/today' : '/diagnostic';
-    router.push(intentionalNavRef.current);
+    const nextState = returning ? { ...s, profile, lastProfileName: name } : { ...freshState(), profile, lastProfileName: name };
+    setS(nextState);
+    persistState(nextState);
+    intentionalNavRef.current = '/today.html';
+    window.location.assign(intentionalNavRef.current);
   }
   function signInGuest() {
     const profile = { name: 'Guest student', email: '', guest: true, createdAt: Date.now() };
     const returning = !(s.lastProfileName && s.lastProfileName !== 'Guest student');
-    if (!returning) setS({ ...freshState(), profile, lastProfileName: 'Guest student' });
-    else up({ profile, lastProfileName: 'Guest student' });
-    intentionalNavRef.current = returning && s.onboarded ? '/today' : '/diagnostic';
-    router.push(intentionalNavRef.current);
+    const nextState = returning ? { ...s, profile, lastProfileName: 'Guest student' } : { ...freshState(), profile, lastProfileName: 'Guest student' };
+    setS(nextState);
+    persistState(nextState);
+    intentionalNavRef.current = '/today.html';
+    window.location.assign(intentionalNavRef.current);
   }
   function signOut() {
     setNavOpen(false);
-    up({ profile: null, joined: false });
+    const nextState = { ...s, profile: null, joined: false };
+    setS(nextState);
+    persistState(nextState);
     setMembers([]); setMessages([]); setServerResources([]); setTimer(null); setSessionActive(false);
-    try { sessionStorage.removeItem(RUNTIME_KEY); } catch {}
-    intentionalNavRef.current = '/';
-    router.push('/');
+    try { localStorage.removeItem(RUNTIME_KEY); } catch {}
+    intentionalNavRef.current = '/index.html';
+    window.location.assign('/index.html');
   }
   function resetAll() {
     setNavOpen(false);
@@ -253,9 +439,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setS(freshState());
     setMembers([]); setMessages([]); setServerResources([]); setTimer(null); setSessionActive(false);
     setExplain(''); setQuestion(null); setAnswered([]); setCorrectCount(0);
-    try { sessionStorage.removeItem(RUNTIME_KEY); } catch {}
-    if (demoMode) window.location.href = '/';
-    else { intentionalNavRef.current = '/'; router.push('/'); }
+    try { localStorage.removeItem(RUNTIME_KEY); } catch {}
+    intentionalNavRef.current = '/index.html';
+    window.location.assign('/index.html');
   }
   function makePlan() {
     const plan = buildPlan({ ...s, topic });
@@ -263,18 +449,102 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     up({ plan, scoreBefore: before });
     setDifficulty(plan.difficultyStart);
   }
+  async function saveDiagnostic() {
+    const savedAt = Date.now();
+    const missing = [];
+    if (!s.course.trim()) missing.push('course');
+    if (!topic) missing.push('topic');
+    const complete = missing.length === 0;
+    const plan = complete ? buildPlan({ ...s, topic }) : s.plan;
+    const before = diagAnswered ? Math.round((diagScore / DIAGNOSTIC.length) * 100) : s.confidence * 20;
+    const nextState = {
+      ...s,
+      diagnosticSavedAt: savedAt,
+      plan,
+      scoreBefore: complete ? before : s.scoreBefore,
+    };
+    setS(nextState);
+    persistState(nextState);
+    if (complete) setDifficulty(plan.difficultyStart);
+    const time = new Date(savedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const words = materialStats(s.materialText).words;
+    const summary = `Course: ${s.course.trim() || 'not added yet'}. Topic: ${topic || 'not added yet'}. Material: ${words} word${words === 1 ? '' : 's'}.`;
+    let savedWhere = 'on this device';
+    if (backendEnabled() && !demoMode && s.profile) {
+      try {
+        await backendMutation('identity:ensureGuest', { name: s.profile.name, email: s.profile.email || undefined, isGuest: Boolean(s.profile.guest) });
+        await backendMutation('study:saveDiagnostic', {
+          course: s.course, topic: s.topic, customTopic: s.customTopic, style: s.style,
+          confidence: s.confidence, energy: s.energy, sleep: s.sleep, stress: s.stress,
+          timeAvailable: s.timeAvailable, calendar: s.calendar,
+          answers: Object.fromEntries(Object.entries(s.diagAnswers).map(([k, value]) => [String(k), Number(value)])),
+          ...(nextState.scoreBefore != null ? { scoreBefore: nextState.scoreBefore } : {}),
+          ...(plan ? { plan } : {}),
+          material: {
+            name: s.materialName || '', source: s.materialText ? (s.materialSource === 'upload' ? 'upload' : 'paste') : 'none',
+            wordCount: words, charCount: s.materialText.length, contentHash: await sha256Hex(s.materialText),
+          },
+        });
+        savedWhere = 'and synced';
+      } catch { savedWhere = 'on this device. Backend sync will retry later'; }
+    }
+    setDiagnosticSaveMsg(complete
+      ? `Saved at ${time} ${savedWhere}. ${summary} Your plan is built: ${plan.minutes} min, ${plan.intensity}.`
+      : `Saved at ${time} ${savedWhere}. ${summary} Add your ${missing.join(' and ')} to build your plan.`);
+    return nextState;
+  }
   async function createCircle() {
-    const code = makeRoomCode();
-    goTab('circle');
-    up({ circleCode: code, joined: true, onboarded: true });
-    setTimeout(() => circleCall('join', {}, code), 50);
+    let code = makeRoomCode();
+    if (backendEnabled() && !demoMode && !backendDownRef.current) {
+      let created = false;
+      for (let attempt = 0; attempt < 4 && !created; attempt++) {
+        try {
+          await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+          await backendMutation('circles:createCircle', {
+            code, course: s.course || '', topic: topic || '',
+            sharedTargetMinutes: s.plan?.minutes || s.timeAvailable || 25,
+            intensity: s.plan?.intensity || 'steady', name: s.circleName || '', capacity: s.circleCapacity || 12,
+          });
+          created = true;
+        } catch (error) {
+          if (String(error?.message || '').includes('already in use')) { code = makeRoomCode(); continue; }
+          if (backendUnavailable(error)) {
+            // Backend not deployed yet: create on temporary sync instead.
+            backendDownRef.current = true;
+            created = true;
+            break;
+          }
+          setCircleMsg(error?.message || 'Circle could not be created just now. Try again.');
+          return;
+        }
+      }
+      if (!created) { setCircleMsg('Circle could not be created just now. Try again.'); return; }
+    }
+    const nextState = { ...s, circleCode: code, joined: true, onboarded: true };
+    setS(nextState);
+    goTab('circle', nextState);
   }
   async function joinCircle(codeInput) {
-    const code = String(codeInput || joinCode || s.circleCode).toUpperCase().trim();
-    if (!code) return;
-    goTab('circle');
-    up({ circleCode: code, joined: true, onboarded: true });
-    setTimeout(() => circleCall('join', {}, code), 50);
+    const code = String(codeInput || joinCode || s.circleCode).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== 6) { setCircleMsg('Room codes are 6 characters. Check the code and try again.'); return; }
+    setCircleMsg('');
+    if (backendEnabled() && !demoMode && !backendDownRef.current) {
+      try {
+        await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+        await backendMutation('circles:joinCircle', { code });
+      } catch (error) {
+        if (backendUnavailable(error)) {
+          // Backend not deployed yet: join on temporary sync instead.
+          backendDownRef.current = true;
+        } else {
+          setCircleMsg(error?.message || 'Circle code was not found. Check it and try again.');
+          return;
+        }
+      }
+    }
+    const nextState = { ...s, circleCode: code, joined: true, onboarded: true };
+    setS(nextState);
+    goTab('circle', nextState);
   }
   function startSession(demo = false) {
     const total = demo ? 60 : (s.plan?.minutes || 25) * 60;
@@ -289,7 +559,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setExplain(''); setExplainMode('');
     explainRequestedRef.current = '';
     try {
-      sessionStorage.setItem(RUNTIME_KEY, JSON.stringify({
+      localStorage.setItem(RUNTIME_KEY, JSON.stringify({
         demo: demoMode, timer: nextTimer, sessionActive: true, explain: '', explainMode: '',
         question: firstQuestion, picked: null, difficulty: startDifficulty, answered: [], correctCount: 0,
       }));
@@ -297,7 +567,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     goTab('session');
   }
   async function loadExplain() {
-    setExplain(''); setExplainMode('');
+    setExplain('Loading your explanation…'); setExplainMode('Loading');
     try {
       const r = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ topic, style: s.style }) });
       const d = await r.json();
@@ -336,13 +606,42 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       correct: correctCount, answered: totalQ, score,
       energy: s.energy, stress: s.stress, fuzzy: s.fuzzy, reflection: s.reflection,
     };
-    up({ sessionsList: [...s.sessionsList, record] });
+    const nextState = { ...s, sessionsList: [...s.sessionsList, record] };
+    setS(nextState);
+    if (backendEnabled() && !demoMode) {
+      backendMutation('study:completeSession', {
+        ...(s.joined && s.circleCode ? { code: s.circleCode } : {}),
+        clientSessionId: record.id, course: record.course || '', topic: record.topic || '',
+        minutes: record.minutes, correct: record.correct, answered: record.answered,
+        ...(record.score != null ? { score: record.score } : {}),
+        energy: record.energy, stress: record.stress, fuzzy: record.fuzzy || '',
+        reflection: record.reflection || '', completedAt: record.at,
+      }).catch(() => setCircleMsg('Session saved on this device. Backend sync will retry later.'));
+    }
     setTimer(null); setSessionActive(false);
-    try { sessionStorage.removeItem(RUNTIME_KEY); } catch {}
+    try { localStorage.removeItem(RUNTIME_KEY); } catch {}
     if (s.joined) circleCall('message', { text: `finished the session. ${correctCount}/${totalQ} practice correct.`, kind: 'done' });
-    goTab('progress');
+    goTab('progress', nextState);
   }
 
+  async function askCircle() {
+    if (!stuck.trim()) return;
+    if (s.joined) await circleCall('message', { text: `I'm stuck on: ${stuck.trim()}`, kind: 'stuck' });
+    up({ resources: [{ id: 'stuck-' + Date.now(), kind: 'stuck', title: `Stuck: ${stuck.trim()}`, topic, by: s.profile.name }, ...s.resources] });
+    setStuck(''); setBoardMsg('Posted to the board. Your circle can see the stuck point.');
+  }
+  async function addResource() {
+    if (!resTitle.trim()) { document.getElementById('resource-title')?.focus(); scrollToId('board-add'); return; }
+    const item = { kind: resKind, title: resTitle.trim(), topic };
+    if (s.joined) await circleCall('resource', item);
+    up({ resources: [{ id: 'r-' + Date.now(), ...item, by: s.profile.name }, ...s.resources] });
+    setResTitle(''); setBoardMsg('Added to the board.');
+  }
+  async function markResource(id, kind) {
+    if (!backendEnabled() || demoMode || !id || /^(r-|stuck-|demo-)/.test(String(id))) return;
+    try { await backendMutation('board:markResource', { resourceId: id, kind }); }
+    catch { setBoardMsg('Mark saved on this device. Backend sync will retry later.'); }
+  }
   function exportBackup() {
     const blob = new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'studypulse-backup.json'; a.click();
@@ -351,18 +650,13 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   function scrollToId(id) { document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   function navTo(id, event) {
     setNavOpen(false);
+    event?.preventDefault();
     if (!s.profile) {
-      event?.preventDefault();
-      intentionalNavRef.current = '/#signin';
-      router.push('/#signin');
+      intentionalNavRef.current = '/index.html#signin';
+      window.location.assign('/index.html#signin');
       return;
     }
-    if (!s.onboarded) {
-      event?.preventDefault();
-      scrollToId(id === 'circle' ? 'onboard-circle' : 'onboard-diagnose');
-      return;
-    }
-    intentionalNavRef.current = routeFor(id);
+    goTab(id);
   }
   const NAV = [['today', 'Today', '◐'], ['circle', 'Circle', '◎'], ['session', 'Session', '▶'], ['board', 'Board', '▦'], ['progress', 'Progress', '↗']];
   function renderChrome(primary, opts = {}) {
@@ -376,16 +670,17 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           </div>
         </div>
       )}
+      <NotificationIsland queue={islandQueue} onDismiss={dismissIsland} onJoin={joinIsland} />
       <header className="top"><div className="top-in">
         <button ref={menuBtnRef} className="menu-btn" aria-label="Open navigation menu" aria-expanded={navOpen} aria-controls="side-nav" onClick={() => setNavOpen(true)}>
           <span /><span /><span />
         </button>
         <div className="logo">Study<i>Pulse</i></div>
-        <div className="top-context">{s.profile ? <><b>{s.course || 'StudyPulse'}</b><span>{topic || (s.onboarded ? 'Your circle' : 'Getting started')}</span></> : <><b>Welcome</b><span>Your study circle</span></>}</div>
+        <div className="top-context">{s.profile ? <><b>{SECTION_IDS.includes(section) ? section[0].toUpperCase() + section.slice(1) : (s.course || 'StudyPulse')}</b><span>{s.course || 'StudyPulse'}{topic ? ` · ${topic}` : ''}</span></> : <><b>Welcome</b><span>Your study circle</span></>}</div>
         {s.profile && <div className="top-avatar" aria-label={`${s.profile.name}${s.profile.guest ? ', guest' : ''}`}>{s.profile.name[0]}</div>}
       </div></header>
       <button className={`drawer-overlay ${navOpen ? 'open' : ''}`} aria-label="Close navigation menu" tabIndex={navOpen ? 0 : -1} onClick={closeNav} />
-      <aside id="side-nav" ref={drawerRef} className={`drawer ${navOpen ? 'open' : ''}`} role="dialog" aria-modal="true" aria-label="StudyPulse navigation" aria-hidden={!navOpen}>
+      <aside id="side-nav" ref={drawerRef} className={`drawer ${navOpen ? 'open' : ''}`} role="dialog" aria-modal="true" aria-label="StudyPulse navigation" aria-hidden={!navOpen} inert={!navOpen ? true : undefined}>
         <div className="drawer-head">
           <div className="logo">Study<i>Pulse</i></div>
           <button ref={closeBtnRef} className="drawer-close" aria-label="Close menu" onClick={closeNav}>×</button>
@@ -399,24 +694,30 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         ) : <p className="drawer-note">Sign in to start.</p>}
         <div className="drawer-actions">
           <div className="drawer-label">Actions</div>
-          {s.profile && s.onboarded && <button onClick={() => { setNavOpen(false); startSession(true); }}>Short session (60s)</button>}
+          {s.profile && (
+            <a className="drawer-diagnostic" href="/diagnostic.html" onClick={() => { persistState(); setNavOpen(false); }}>
+              <b>Diagnostic / Upload materials</b>
+              <span>Add your course, notes and past questions.</span>
+            </a>
+          )}
+          {s.profile && <button onClick={() => { setNavOpen(false); startSession(true); }}>Short session (60s)</button>}
           {s.profile && <button onClick={() => { setNavOpen(false); exportBackup(); }}>Export backup</button>}
           {demoMode
-            ? <a href="/">Exit demo mode</a>
-            : <a href="/?demo=true">Demo mode</a>}
+            ? <a href="/index.html">Exit demo mode</a>
+            : <a href="/index.html?demo=true">Demo mode</a>}
           {s.profile && <button onClick={signOut}>Sign out</button>}
           <button className="danger" onClick={resetAll}>Reset profile &amp; all data</button>
         </div>
         <p className="drawer-foot">Study with people. Finish more.</p>
       </aside>
-      {showNav && <nav className="bottom-nav" aria-label="Primary" style={{ '--active-index': s.profile && s.onboarded ? Math.max(0, NAV.findIndex(([id]) => id === tab)) : 0 }}>
-        <span className="bottom-nav-indicator" aria-hidden="true" />
+      {showNav && <nav className="bottom-nav" aria-label="Primary" style={{ '--active-index': SECTION_IDS.includes(section) ? Math.max(0, NAV.findIndex(([id]) => id === tab)) : 0 }}>
+        <span className="bottom-nav-indicator" aria-hidden="true" style={SECTION_IDS.includes(section) ? undefined : { opacity: 0 }} />
         {NAV.map(([id, label, icon]) => {
-          const active = s.profile && s.onboarded ? tab === id : id === 'today';
+          const active = SECTION_IDS.includes(section) && tab === id;
           return (
-            <Link key={id} href={routeFor(id)} className={active ? 'on' : ''} onClick={(event) => navTo(id, event)} aria-current={active ? 'page' : undefined}>
+            <a key={id} href={routeFor(id)} className={active ? 'on' : ''}  aria-current={active ? 'page' : undefined}>
               <i aria-hidden="true">{icon}</i><span>{label}</span>
-            </Link>
+            </a>
           );
         })}
       </nav>}
@@ -430,9 +731,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const demoPeers = demoMode ? DEMO_PEERS.map((p, i) => ({
     ...p, online: true, progress: Math.min(100, p.progress + Math.floor(demoTick / (6 + i * 3))),
   })) : [];
-  const realMembers = members.filter(m => m.id !== memberId.current);
+  const realMembers = members.filter(m => m.id !== memberId.current && m.id !== circleData?.me?.id);
   const allMembers = [
-    ...(s.joined && s.profile ? [{ id: 'me', name: `${s.profile.name} (you)`, topic, progress: myProgress, status: timer ? 'studying' : 'ready', checkin: s.checkin, online: true }] : []),
+    ...(s.joined && s.profile ? [{ id: circleData?.me?.id || 'me', name: `${s.profile.name} (you)`, topic, progress: myProgress, status: timer ? 'focusing' : 'ready', checkin: s.checkin, online: true, isAdmin: Boolean(circleData?.me?.isAdmin), role: circleData?.me?.isAdmin ? 'owner' : 'member', lastSeenAt: Date.now() }] : []),
     ...realMembers,
     ...demoPeers,
   ];
@@ -440,7 +741,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const resources = useMemo(() => {
     const seen = new Set(); const out = [];
     for (const r of [...serverResources, ...s.resources, ...(demoMode ? DEMO_RESOURCES : [])]) {
-      const k = r.id || r.title;
+      const k = `${r.kind}|${String(r.title || '').trim().toLowerCase()}|${r.by || ''}`;
       if (!seen.has(k)) { seen.add(k); out.push(r); }
     }
     return out;
@@ -488,8 +789,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
 
   const redirecting =
     (section === 'landing' && Boolean(s.profile)) ||
-    (section === 'diagnostic' && (!s.profile || s.onboarded)) ||
-    (SECTION_IDS.includes(section) && (!s.profile || !s.onboarded));
+    ((section === 'diagnostic' || SECTION_IDS.includes(section)) && !s.profile);
   if (redirecting && !intentionalNavRef.current) return (
     <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
       <div className="boot-mark"><div className="logo">Study<i>Pulse</i></div>
@@ -502,12 +802,12 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const ctx = {
     s, up, topic, greeting, firstName, peerCount, allMembers, pulse, summary,
     todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages,
-    matStats, materialMsg, setMaterialMsg, handleMaterialFile,
+    matStats, materialMsg, setMaterialMsg, handleMaterialFile, saveDiagnostic, diagnosticSaveMsg,
     diagScore, joinCode, setJoinCode, joinCircle, createCircle,
-    msgText, setMsgText, circleCall, copied, setCopied,
+    msgText, setMsgText, circleCall, circleAction, circleData, copied, setCopied, startSession,
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, difficulty,
     question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
-    stuck, setStuck, resKind, setResKind, resTitle, setResTitle, resources,
+    stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,
     chartData, chartPts, signin, setSignin, signInLocal, signInGuest, scrollToId,
   };
 
@@ -525,9 +825,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   if (section === 'diagnostic') {
     return (
       <>
-        {renderChrome(!s.plan
-          ? { label: 'Build my plan', sub: !s.course.trim() || !topic ? 'Add course + topic first' : 'Realistic for today', disabled: !s.course.trim() || !topic, onClick: () => { makePlan(); setTimeout(() => scrollToId('onboard-circle'), 350); } }
-          : { label: 'Create my circle', sub: 'Get your room code', onClick: createCircle })}
+        {renderChrome({ label: 'Save and build plan', sub: !s.course.trim() || !topic ? 'Saves now, add course + topic' : 'Saved on this device', onClick: () => { saveDiagnostic(); setTimeout(() => scrollToId('diagnostic-save'), 100); } })}
         <Page {...ctx} />
       </>
     );
@@ -537,7 +835,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const primary =
     tab === 'today' ? (s.plan
       ? { label: 'Go to your circle', sub: peerCount ? `${peerCount} peer${peerCount === 1 ? '' : 's'} waiting` : 'Share your room code', onClick: () => navTo('circle') }
-      : { label: 'Build my plan', sub: 'For the day you actually have', onClick: makePlan })
+      : (!s.course.trim() || !topic
+        ? { label: 'Diagnostic / Upload materials', sub: 'Important for your plan', onClick: () => { persistState(); intentionalNavRef.current = '/diagnostic.html'; window.location.assign('/diagnostic.html'); } }
+        : { label: 'Build my plan', sub: 'For the day you actually have', onClick: makePlan }))
     : tab === 'circle' ? (s.plan
       ? { label: 'Start session together', sub: `${s.plan.minutes} min · ${s.plan.intensity}`, onClick: () => startSession(false) }
       : { label: 'Start 60s session', sub: 'Build a plan for longer', onClick: () => startSession(true) })
@@ -545,17 +845,23 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       ? { label: 'Finish session', sub: 'Save reflection + progress', onClick: completeSession }
       : { label: s.plan ? `Start ${s.plan.minutes} min session` : 'Start 60s session', sub: topic || 'Your topic', onClick: () => startSession(!s.plan) })
     : tab === 'board' ? (stuck.trim()
-      ? { label: 'Ask the circle', sub: 'Post what you are stuck on', onClick: async () => { if (s.joined) await circleCall('message', { text: `I'm stuck on: ${stuck}`, kind: 'stuck' }); up({ resources: [{ id: 'stuck-' + Date.now(), kind: 'stuck', title: `Stuck: ${stuck}`, topic, by: s.profile.name }, ...s.resources] }); setStuck(''); } }
-      : { label: resTitle.trim() ? 'Add to board' : 'Add a resource', sub: resTitle.trim() ? resKind : 'Past question, note or pitfall', onClick: async () => { if (!resTitle.trim()) { document.getElementById('resource-title')?.focus(); scrollToId('board-add'); return; } const item = { kind: resKind, title: resTitle, topic }; if (s.joined) await circleCall('resource', item); up({ resources: [{ id: 'r-' + Date.now(), ...item, by: s.profile.name }, ...s.resources] }); setResTitle(''); } })
+      ? { label: 'Ask the circle', sub: 'Post what you are stuck on', onClick: askCircle }
+      : { label: resTitle.trim() ? 'Add to board' : 'Add a resource', sub: resTitle.trim() ? resKind : 'Past question, note or common mistake', onClick: addResource })
     : { label: summary.sessions ? 'Start next session' : 'Go to your circle', sub: summary.sessions ? 'Keep the streak alive' : 'Finish your first session', onClick: () => navTo('circle') };
   return (
     <>
       {renderChrome(primary)}
-      <div className="wrap app-wrap" key={tab}>
-        {demoMode && <div className="demo-banner">Demo mode. <a href="/">Exit demo</a></div>}
+      <main className={`wrap app-wrap page-shell page-${tab}`} key={tab} data-page={tab}>
+        {demoMode && <div className="demo-banner">Demo mode. <a href="/index.html">Exit demo</a></div>}
+        {!s.onboarded && (
+          <div className="card" style={{ marginTop: 18, display: 'flex', gap: 14, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div><b>Add your materials.</b><div className="muted small">Course, topic and notes help StudyPulse build your plan. Find Diagnostic in the side menu.</div></div>
+            <a className="btn" href="/diagnostic.html">Upload materials</a>
+          </div>
+        )}
         <Page {...ctx} />
         <footer>StudyPulse</footer>
-      </div>
+      </main>
     </>
   );
 }

@@ -1,0 +1,45 @@
+import { chromium } from 'playwright-core';
+import { spawn } from 'node:child_process';
+const server = spawn('node', ['scripts/serve-static.mjs', '3202'], { cwd: '/home/hatch/workspace/studypulse', stdio: 'ignore' });
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let checks = 0;
+const ok = (name, cond, extra='') => { console.log(cond ? 'PASS' : 'FAIL', name, extra); if (!cond) process.exitCode = 1; else checks++; };
+try {
+  for (let i=0;i<40;i++){ try{ const r=await fetch('http://localhost:3202/index.html'); if(r.ok) break; }catch{} await wait(500); }
+  const browser = await chromium.launch({ executablePath: '/home/hatch/.cache/ms-playwright/chromium-1148/chrome-linux/chrome', args: ['--no-sandbox'] });
+  const errors = [];
+  const ctx = await browser.newContext({ viewport:{width:412,height:850} });
+  const page = await ctx.newPage();
+  page.on('console', m=>{ if(m.type()==='error') errors.push(m.text()); });
+  page.on('pageerror', e=>errors.push(e.message));
+  await page.goto('http://localhost:3202/index.html', {waitUntil:'networkidle'});
+  await page.evaluate(()=>{localStorage.clear();sessionStorage.clear();});
+  await page.reload({waitUntil:'networkidle'}); await wait(900);
+  await page.locator('#signin').getByRole('button',{name:'Continue as guest'}).click(); await wait(800);
+  await page.getByRole('button',{name:'Open navigation menu'}).click(); await wait(400);
+  await page.locator('.drawer-diagnostic').click(); await wait(900);
+  let body = await page.locator('body').innerText();
+  ok('diagnostic has explicit save, floating save and autosave indicator', body.includes('Save your diagnostic') && body.includes('Autosaves on this device as you type') && await page.getByRole('button',{name:'Save diagnostic'}).isVisible() && (await page.locator('.floating-cta').innerText()).includes('Save and build plan'));
+  await page.getByRole('button',{name:'Save diagnostic'}).click(); await wait(300);
+  body = await page.locator('body').innerText();
+  ok('partial save confirms time, summary and missing course/topic', /Saved at .+\. Course: not added yet\. Topic: not added yet\. Material: 0 words\. Add your course and topic to build your plan\./.test(body));
+  await page.getByPlaceholder('e.g. MTH 101').fill('PHY 103');
+  await page.getByPlaceholder('Any topic you are revising').fill('Waves and oscillations');
+  await page.getByPlaceholder(/Paste your notes/).fill('Wave speed equals frequency times wavelength. A progressive wave transfers energy without transferring matter.');
+  await page.getByRole('button',{name:'Save diagnostic'}).click(); await wait(400);
+  body = await page.locator('body').innerText();
+  const stored = await page.evaluate(()=>JSON.parse(localStorage.getItem('studypulse-v2')));
+  ok('complete save confirms summary and built plan', /Saved at .+\. Course: PHY 103\. Topic: Waves and oscillations\. Material: 14 words\. Your plan is built:/.test(body) && body.includes('Saved on this device at'));
+  ok('save persists immediately to localStorage with plan', stored.course==='PHY 103' && stored.customTopic==='Waves and oscillations' && stored.materialText.includes('Wave speed') && Boolean(stored.diagnosticSavedAt) && Boolean(stored.plan));
+  await page.screenshot({path:'/tmp/sp-mobile-diagnostic-save.png'});
+  await page.reload({waitUntil:'networkidle'}); await wait(900);
+  body = await page.locator('body').textContent();
+  ok('reload keeps course topic material saved indicator and plan', await page.getByPlaceholder('e.g. MTH 101').inputValue()==='PHY 103' && await page.getByPlaceholder('Any topic you are revising').inputValue()==='Waves and oscillations' && (await page.getByPlaceholder(/Paste your notes/).inputValue()).includes('progressive wave') && body.includes('Saved on this device at') && body.includes('Your first plan'));
+  await page.locator('.bottom-nav a',{hasText:'Today'}).click(); await wait(1000);
+  body = await page.locator('body').innerText();
+  ok('Today reflects saved course topic material and plan', new URL(page.url()).pathname==='/today.html' && body.includes('PHY 103') && body.includes('Waves and oscillations') && body.includes("14 words") && body.includes(`${stored.plan.minutes} min`));
+  const overflow = await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
+  ok('mobile no overflow and no console errors', overflow<=0 && errors.length===0, errors.join(' | '));
+  console.log(`CHECKS ${checks}`);
+  await browser.close();
+} finally { server.kill(); }

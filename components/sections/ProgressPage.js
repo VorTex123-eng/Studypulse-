@@ -1,38 +1,68 @@
 'use client';
 import { gapClosure } from '../../lib/plan.js';
 // Progress page. Route file: app/progress/page.js
+// Visual identity: evidence first. Big numbers, bars, then history.
 export default function ProgressPage({ s, topic, summary, scoreAfter, chartData, chartPts }) {
+  const recent = s.sessionsList.slice(-7);
+  const maxMinutes = Math.max(1, ...recent.map(x => x.minutes || 0));
+  const closure = scoreAfter != null && s.scoreBefore != null ? gapClosure(s.scoreBefore, scoreAfter) : null;
   return (
-    <>
-    <div className="page-head">
-      <div className="kicker">{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</div>
-      <p className="page-head-note">Proof that small sessions add up.</p>
-    </div>
-      <section>
-        <div className="section-no">05. PROGRESS</div><h2 className="mega">Progress that respects the human</h2>
-        <p className="sub">Your finished sessions show here.</p>
-        {summary.sessions === 0 ? (
-          <div className="result-hero" style={{ marginBottom: 16 }}>
-            <div className="kicker">No sessions yet</div>
-            <div className="big">Your first<br />finish starts here.</div>
-            <p style={{ fontSize: 18, maxWidth: 560 }}>Finish one session and your progress will show here.</p>
+    <div className="section-page progress-page">
+      <header className="page-hero progress-hero">
+        <div className="page-breadcrumb"><span>StudyPulse</span><i>/</i><b>Progress</b><em>{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</em></div>
+        <div className="progress-hero-grid">
+          <div>
+            <div className="page-eyebrow">Evidence</div>
+            <h1>Progress</h1>
+            <p className="page-purpose">Progress that respects the human. Only finished sessions count here, and recovery is not treated as failure.</p>
+            <div className="progress-headline">
+              {summary.sessions === 0 ? <>Your first<br />finish starts here.</> : <>{summary.sessions} session{summary.sessions === 1 ? '' : 's'}.<br />{summary.streak}-day streak.</>}
+            </div>
+            <p className="progress-hero-note">{summary.sessions === 0 ? 'No sessions yet. Finish one session and your progress will show here.' : 'Small sessions. Real people. Steady progress.'}</p>
           </div>
-        ) : (
-          <div className="result-hero" style={{ marginBottom: 16 }}>
-            <div className="kicker">Your result so far</div>
-            <div className="big">{summary.sessions} session{summary.sessions === 1 ? '' : 's'}.<br />{summary.streak}-day streak.</div>
-            <p style={{ fontSize: 18, maxWidth: 560 }}>Small sessions. Real people. Steady progress.</p>
+          <div className="progress-chart-panel" aria-label="Recent study minutes">
+            <div className="progress-chart-head"><span>Recent minutes</span><b>{summary.minutes}m total</b></div>
+            {recent.length === 0 ? (
+              <div className="progress-empty-state"><b>No chart yet.</b><span>Finish one session and your real minutes will appear here.</span></div>
+            ) : (
+              <div className="progress-bars">
+                {recent.map(x => (
+                  <div key={x.id} className="progress-bar-wrap">
+                    <span>{x.minutes}m</span>
+                    <i style={{ height: `${Math.max(12, Math.round(((x.minutes || 0) / maxMinutes) * 100))}%` }} />
+                    <small>{new Date(x.at).toLocaleDateString(undefined, { weekday: 'narrow' })}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="progress-chart-foot">
+              <span>{summary.correct}/{summary.answered} practice correct</span>
+              <span>{closure != null ? `${closure}% gap closure` : 'Gap not measured yet'}</span>
+            </div>
           </div>
-        )}
-        <div className="grid">
-          <div className="card lime"><div className="big">{summary.sessions}</div><p>Sessions completed</p></div>
-          <div className="card"><div className="big">{summary.streak}</div><p>Day streak with your circle</p></div>
-          <div className="card">
-            <div className="big">{scoreAfter != null && s.scoreBefore != null ? `${gapClosure(s.scoreBefore, scoreAfter)}%` : 'Not yet'}</div>
-            <p>Gap closure{scoreAfter != null && s.scoreBefore != null ? ` (${s.scoreBefore}% at first, ${scoreAfter}% latest)` : '. Finish a session to measure it.'}</p>
+        </div>
+      </header>
+
+      <section className="page-section progress-content">
+        <div className="progress-categories">
+          <article className="card"><div className="kicker">Consistency</div><h2>{summary.minutes}m total</h2><p className="muted">{summary.sessions} finished session{summary.sessions===1?'':'s'} · {summary.streak}-day streak</p></article>
+          <article className="card"><div className="kicker">Academic</div><h2>{summary.answered ? `${Math.round((summary.correct/summary.answered)*100)}% accuracy` : 'Not measured yet'}</h2><p className="muted">{summary.correct}/{summary.answered} practice correct{closure!=null?` · ${closure}% gap closure`:''}</p></article>
+          <article className="card"><div className="kicker">Wellbeing</div><h2>{chartData.length ? `${(chartData.reduce((a,d)=>a+d.energy,0)/chartData.length).toFixed(1)}/5 energy` : 'Not measured yet'}</h2><p className="muted">{chartData.length ? `${(chartData.reduce((a,d)=>a+d.stress,0)/chartData.length).toFixed(1)}/5 average stress from finished sessions` : 'Energy and stress appear after a finished session.'}</p></article>
+        </div>
+        <div className="progress-stat-grid">
+          <div className="card progress-stat featured"><div className="big">{summary.sessions}</div><p>Sessions completed</p></div>
+          <div className="card progress-stat"><div className="big">{summary.streak}</div><p>Day streak with your circle</p></div>
+          <div className="card progress-stat">
+            <div className="big">{closure != null ? `${closure}%` : 'Not yet'}</div>
+            <p>Gap closure{closure != null ? ` (${s.scoreBefore}% at first, ${scoreAfter}% latest)` : '. Finish a session to measure it.'}</p>
           </div>
-          <div className="card">
-            <h3>Energy vs stress</h3>
+          <div className="card progress-stat"><div className="big">{summary.minutes}m</div><p>Total focused minutes</p></div>
+        </div>
+
+        <div className="progress-lower-grid">
+          <div className="card progress-trend-card">
+            <div className="kicker">Human trend</div>
+            <h2>Energy vs stress</h2>
             {chartData.length === 0 ? (
               <p className="muted">Finish a session and your chart will show here.</p>
             ) : <>
@@ -49,19 +79,31 @@ export default function ProgressPage({ s, topic, summary, scoreAfter, chartData,
             </>}
             {s.fuzzy && <p className="small" style={{ marginTop: 12 }}>Next focus from your reflection: <b>{s.fuzzy}</b></p>}
           </div>
-        </div>
-        {summary.sessions > 0 && (
-          <div className="card" style={{ marginTop: 16 }}>
-            <h3>Session history</h3>
-            {[...s.sessionsList].reverse().map(x => (
-              <div className="msg" key={x.id}>
-                <b>{x.topic}</b> <span className="muted small">{new Date(x.at).toLocaleString()} · {x.minutes} min · {x.correct}/{x.answered} correct{x.score != null ? ` · ${x.score}%` : ''}</span>
-                {x.fuzzy && <div className="small">Fuzzy: {x.fuzzy}</div>}
+
+          <div className="card progress-history-card">
+            <div className="kicker">History</div>
+            <h2>Session history</h2>
+            {summary.sessions === 0 ? (
+              <div className="empty-mini"><b>Nothing finished yet.</b><span>Your completed sessions will line up here.</span></div>
+            ) : (
+              <div className="progress-timeline">
+                {[...s.sessionsList].reverse().map(x => (
+                  <article className="history-item" key={x.id}>
+                    <span className="history-dot" aria-hidden="true" />
+                    <div>
+                      <b>{x.topic}</b>
+                      <div className="muted small">{new Date(x.at).toLocaleString()} · {x.minutes} min · {x.correct}/{x.answered} correct{x.score != null ? ` · ${x.score}%` : ''}</div>
+                      {x.fuzzy && <div className="small">Fuzzy: {x.fuzzy}</div>}
+                      {x.reflection && <div className="small">Remember: {x.reflection}</div>}
+                    </div>
+                    <strong>{x.score != null ? `${x.score}%` : `${x.minutes}m`}</strong>
+                  </article>
+                ))}
               </div>
-            ))}
+            )}
           </div>
-        )}
+        </div>
       </section>
-    </>
+    </div>
   );
 }

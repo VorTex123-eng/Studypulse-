@@ -1,60 +1,101 @@
 'use client';
 // Session page. Route file: app/session/page.js
-export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive }) {
+// Visual identity: one quiet focus room, timer first, then three steps.
+export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession }) {
+  const finished = allMembers.filter(m => m.progress >= 100).length;
+  const plannedSeconds = s.plan ? s.plan.minutes * 60 : 60;
+  const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
+  const phase = !sessionActive ? 0 : (s.fuzzy || s.reflection) ? 3 : answered.length ? 2 : 1;
+  const latest = summary?.latest;
   return (
-    <>
-    <div className="page-head">
-      <div className="kicker">{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</div>
-      <p className="page-head-note">One session. Learn, practise, reflect.</p>
-    </div>
-      <section>
-        <div className="section-no">03. SESSION</div><h2 className="mega">Micro-session</h2>
-        <p className="sub">Learn. Practise. Reflect.</p>
-        <div className="grid">
-          <div className="card dark">
-            <div className="kicker" style={{ color: '#bdbdc4' }}>{topic || 'Your topic'} · {s.plan?.intensity || 'short'} intensity</div>
-            <div className="timer-ring">
+    <div className="section-page session-page">
+      <header className="page-hero session-hero">
+        <div className="page-breadcrumb"><span>StudyPulse</span><i>/</i><b>Session</b><em>{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</em></div>
+        <div className="session-hero-grid">
+          <div className="session-hero-copy">
+            <div className="page-eyebrow">Focus room</div>
+            <h1>Session</h1>
+            <p className="page-purpose">Micro-session. Nothing else on this page asks for attention. Learn, practise, reflect, finish.</p>
+            <ol className="session-steps" aria-label="Session steps">
+              <li className={phase===1?'on':phase>1?'done':''}><b>1</b><span>Explain</span></li>
+              <li className={phase===2?'on':phase>2?'done':''}><b>2</b><span>Practice</span></li>
+              <li className={phase===3?'on':''}><b>3</b><span>Reflect</span></li>
+            </ol>
+            <div className="session-meta">
+              <span>{topic || 'Your topic'}</span>
+              <span>{s.plan?.intensity || 'short'} intensity</span>
+              <span>{sessionActive ? 'In session' : 'Ready when you are'}</span>
+            </div>
+          </div>
+          <div className="session-timer-panel">
+            <div className="kicker light-kicker">{timer?.pausedLeft != null ? 'Paused' : sessionActive ? 'Time left' : 'Timer ready'}</div>
+            <div className="timer-ring session-timer-ring">
               <svg viewBox="0 0 200 200" width="100%" height="100%" aria-hidden="true">
-                <circle cx="100" cy="100" r="88" fill="none" stroke="#333338" strokeWidth="12" />
-                <circle cx="100" cy="100" r="88" fill="none" stroke="#d7fb6e" strokeWidth="12" strokeLinecap="round"
+                <circle cx="100" cy="100" r="88" fill="none" stroke="#333338" strokeWidth="10" />
+                <circle cx="100" cy="100" r="88" fill="none" stroke="#d7fb6e" strokeWidth="10" strokeLinecap="round"
                   strokeDasharray={2 * Math.PI * 88} strokeDashoffset={2 * Math.PI * 88 * (1 - myProgress / 100)} />
               </svg>
-              <div className="timer">{timer ? mmss : '00:00'}</div>
+              <div className="timer" aria-label={timer ? `Time left ${mmss}` : `Planned session ${plannedMmss}`}>{timer ? mmss : plannedMmss}</div>
             </div>
-            <div className="bar limebar"><i style={{ width: `${myProgress}%` }} /></div>
-            <p className="small">{allMembers.length ? `Circle: ${allMembers.filter(m => m.progress >= 100).length}/${allMembers.length} finished · you ${myProgress}%` : 'Solo for now.'}</p>
-            {timer && timer.pausedLeft == null && <button className="btn lime" onClick={() => setTimer({ ...timer, pausedLeft: rem })}>Pause</button>}
-            {timer && timer.pausedLeft != null && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
-            {s.plan?.recovery && <p className="small">After: {s.plan.recovery.minutes} min recovery. {s.plan.recovery.suggestion}</p>}
+            <div className="session-progress-line"><i style={{ width: `${myProgress}%` }} /></div>
+            <p>{allMembers.length ? `Circle: ${finished}/${allMembers.length} finished · you ${myProgress}%` : 'Solo for now.'}</p>
+            <div className="session-timer-actions">
+              {timer && timer.pausedLeft == null && <button className="btn lime" onClick={() => setTimer({ ...timer, pausedLeft: rem })}>Pause</button>}
+              {timer && timer.pausedLeft != null && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
+              {!timer && <button className="btn lime" onClick={() => startSession(!s.plan)}>{s.plan ? `Start ${s.plan.minutes} min session` : 'Start 60s session'}</button>}{!timer && <span className="session-ready-note">{s.plan ? `${s.plan.minutes} min planned. Use the lime button below to begin.` : 'Short 60 second session. Build a plan for longer.'}</span>}
+            </div>
+            {s.plan?.recovery && <p className="small session-recovery">After: {s.plan.recovery.minutes} min recovery. {s.plan.recovery.suggestion}</p>}
           </div>
-          <div className="card">
-            <h3>1 · Explain ({s.style})</h3>
-            <p>{explain || 'Start a session to load your explanation.'}</p>
+        </div>
+      </header>
+
+      {!sessionActive && latest && (
+        <section className="card completion-card" aria-label="Last session summary">
+          <div><div className="kicker">Last session complete</div><h2>{latest.topic || topic || 'Session'} done.</h2><p className="muted">{latest.minutes} min studied · {latest.answered} question{latest.answered === 1 ? '' : 's'} · {latest.correct} correct{latest.score != null ? ` · ${latest.score}%` : ''}</p>
+          <p>{latest.fuzzy ? <>Still to fix: <b>{latest.fuzzy}</b>. </> : 'No fuzzy point saved. '}{s.plan ? `Next: ${s.plan.minutes} min, ${s.plan.intensity}.` : 'Build your next plan in Diagnostic.'}</p></div>
+          <div className="completion-score">{latest.score != null ? `${latest.score}%` : `${latest.minutes}m`}</div>
+        </section>
+      )}
+      <section className="page-section session-content">
+        <div className="session-layout">
+          <article className="card session-step-card explain-card">
+            <div className="step-badge">1</div>
+            <div className="kicker">Explain · {s.style}</div>
+            <h2>Understand it first</h2>
+            <p className="session-explain">{explain || 'Start a session to load your explanation.'}</p>
             {explainMode && <span className="pill">{explainMode}</span>}
-            <h3 style={{ marginTop: 22 }}>2 · Practice · difficulty {difficulty}/3</h3>
+          </article>
+
+          <article className="card session-step-card practice-card">
+            <div className="step-badge">2</div>
+            <div className="kicker">Practice · difficulty {difficulty}/3</div>
+            <h2>Prove it to yourself</h2>
             {question ? <>
-              <p><b>{question.q}</b></p>
+              <p className="practice-question"><b>{question.q}</b></p>
               {question.options.map((o, i) => (
                 <button key={i} className={`opt ${picked != null && i === question.answer ? 'right' : picked === i ? 'wrong' : ''}`} onClick={() => answer(i)}>{o}</button>
               ))}
               {picked != null && <>
-                <p>{picked === question.answer ? 'Correct. ' : 'Not quite. '}{question.why}</p>
+                <p role="status">{picked === question.answer ? 'Correct. ' : 'Not quite. '}{question.why}</p>
                 <button className="btn" onClick={() => nextQuestion(difficulty, answered)}>Next question (difficulty {difficulty})</button>
               </>}
               <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
             </> : <p className="muted">Practice loads with the session.</p>}
-          </div>
-          <div className="card">
-            <h3>3 · Reflect</h3>
-            <label>What still feels fuzzy?</label>
-            <textarea rows="3" placeholder="The part I still cannot explain without notes…" value={s.fuzzy} onChange={e => up({ fuzzy: e.target.value })} />
-            <label>One line you will remember</label>
-            <textarea rows="2" placeholder="The rule in my own words…" value={s.reflection} onChange={e => up({ reflection: e.target.value })} />
+          </article>
+
+          <article className="card session-step-card reflect-card">
+            <div className="step-badge">3</div>
+            <div className="kicker">Reflect</div>
+            <h2>Leave a trail</h2>
+            <label htmlFor="session-fuzzy">What still feels fuzzy?</label>
+            <textarea id="session-fuzzy" rows="3" placeholder="The part I still cannot explain without notes…" value={s.fuzzy} onChange={e => up({ fuzzy: e.target.value })} />
+            <label htmlFor="session-reflection">One line you will remember</label>
+            <textarea id="session-reflection" rows="2" placeholder="The rule in my own words…" value={s.reflection} onChange={e => up({ reflection: e.target.value })} />
             <p className="muted small">We will use this in your next session.</p>
             <p className="muted small">{sessionActive ? 'Finish when you are ready.' : 'Start a session first.'}</p>
-          </div>
+          </article>
         </div>
       </section>
-    </>
+    </div>
   );
 }

@@ -1,45 +1,91 @@
 'use client';
+import { useMemo, useState } from 'react';
 // Board page. Route file: app/board/page.js
-export default function BoardPage({ s, topic, stuck, setStuck, resKind, setResKind, resTitle, setResTitle, resources }) {
+// Visual identity: a pinned wall of resource cards, not a dashboard grid.
+export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setResKind, resTitle, setResTitle, resources, addResource, askCircle, markResource, boardMsg }) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const counts = resources.reduce((acc, r) => ({ ...acc, [r.kind]: (acc[r.kind] || 0) + 1 }), {});
+  const kindLabel = { 'past-question': 'Past questions', note: 'Notes', pitfall: 'Common mistakes', stuck: 'Stuck points' };
+  const visible = useMemo(() => resources.filter(r => {
+    const hay = `${r.title || ''} ${r.topic || ''} ${r.by || ''} ${kindLabel[r.kind] || r.kind}`.toLowerCase();
+    return (filter === 'all' || r.kind === filter) && hay.includes(query.trim().toLowerCase());
+  }), [resources, filter, query]);
+  const marks = s.boardMarks || {};
+  const toggleMark = (id, key) => { up({ boardMarks: { ...marks, [id]: { ...(marks[id] || {}), [key]: !marks[id]?.[key] } } }); markResource?.(id, key); };
   return (
-    <>
-    <div className="page-head">
-      <div className="kicker">{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</div>
-      <p className="page-head-note">What your circle has shared.</p>
-    </div>
-      <section>
-        <div className="section-no">04. BOARD</div><h2 className="mega">Circle resource board</h2>
-        <p className="sub">Share past questions, notes and common mistakes.</p>
-        <div className="grid" id="board-add">
-          <div className="card">
-            <label>I am stuck on</label>
-            <input placeholder="The exact point where I got stuck" value={stuck} onChange={e => setStuck(e.target.value)} />
-            <label>Add resource</label>
-            <select value={resKind} onChange={e => setResKind(e.target.value)}>
+    <div className="section-page board-page">
+      <header className="page-hero board-hero">
+        <div className="page-breadcrumb"><span>StudyPulse</span><i>/</i><b>Board</b><em>{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</em></div>
+        <div className="board-hero-grid">
+          <div>
+            <div className="page-eyebrow">Shared wall</div>
+            <h1>Board</h1>
+            <p className="page-purpose">Circle resource board. Past questions, useful notes and the mistakes your circle should not repeat.</p>
+            <div className="board-kind-row" aria-label="Filter board by type">
+              <button type="button" className={filter === 'all' ? 'on' : ''} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}><b>{resources.length}</b>All</button>
+              {Object.entries(kindLabel).map(([kind, label]) => (
+                <button type="button" key={kind} className={filter === kind ? 'on' : ''} aria-pressed={filter === kind} onClick={() => setFilter(kind)}><b>{counts[kind] || 0}</b>{label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="board-pin-preview" aria-hidden="true">
+            <div className="pin-card pin-one"><i /><span>Past question</span><b>Pin what helped</b></div>
+            <div className="pin-card pin-two"><i /><span>Common mistake</span><b>Warn the circle</b></div>
+            <div className="pin-card pin-three"><i /><span>Stuck point</span><b>Ask clearly</b></div>
+          </div>
+        </div>
+      </header>
+      <section className="page-section board-content" id="board-add">
+        <div className="board-tools card">
+          <div>
+            <label htmlFor="board-search">Search the board</label>
+            <input id="board-search" type="search" placeholder="Search title, topic or person" value={query} onChange={e => setQuery(e.target.value)} />
+          </div>
+          <p className="muted small" role="status">{visible.length} of {resources.length} shown{filter === 'pitfall' ? '. Common mistakes are the pitfalls your circle pinned.' : ''}</p>
+          {(query || filter !== 'all') && <button type="button" className="btn ghost" onClick={() => { setQuery(''); setFilter('all'); }}>Clear search and filter</button>}
+        </div>
+        <div className="board-layout">
+          <aside className="card board-add-card">
+            <div className="kicker">Add to the wall</div>
+            <h2>Share one useful thing</h2>
+            <label htmlFor="board-stuck">I am stuck on</label>
+            <input id="board-stuck" placeholder="The exact point where I got stuck" value={stuck} onChange={e => setStuck(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && stuck.trim()) askCircle(); }} />
+            <button type="button" className="btn ghost board-inline-btn" disabled={!stuck.trim()} onClick={askCircle}>Ask the circle</button>
+            <label htmlFor="resource-kind">Add resource</label>
+            <select id="resource-kind" value={resKind} onChange={e => setResKind(e.target.value)}>
               <option value="past-question">Past question</option>
               <option value="note">Concise note</option>
-              <option value="pitfall">Common pitfall</option>
+              <option value="pitfall">Common mistake</option>
             </select>
-            <input id="resource-title" style={{ marginTop: 10 }} placeholder="Title / question text" value={resTitle} onChange={e => setResTitle(e.target.value)} />
-          </div>
-          <div className="card" style={{ gridColumn: 'span 2' }}>
+            <label htmlFor="resource-title">Resource title</label>
+            <input id="resource-title" placeholder="Title / question text" value={resTitle} onChange={e => setResTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && resTitle.trim()) addResource(); }} />
+            <button type="button" className="btn lime board-inline-btn" disabled={!resTitle.trim()} onClick={addResource}>Add to board</button>
+            {boardMsg && <p className="board-msg" role="status">{boardMsg}</p>}
+          </aside>
+          <div className="board-wall" aria-live="polite">
             {resources.length === 0 && (
-              <div className="empty-card">
-                <h3>Board is empty</h3>
-                <p className="muted">Add the first one for {topic || 'your topic'}.</p>
-              </div>
+              <div className="board-empty"><span className="board-empty-pin" aria-hidden="true" /><h2>Board is empty</h2><p>Add the first one for {topic || 'your topic'}.</p><small>One past question is enough to start the wall.</small></div>
             )}
-            {resources.map(r => (
-              <div className="msg" key={r.id}>
-                <span className={`pill ${r.kind === 'stuck' ? 'lime' : ''}`}>{r.kind}</span>
-                <span className="pill">{r.topic}</span>
-                <div><b>{r.title}</b></div>
-                <div className="muted small">by {r.by}</div>
-              </div>
-            ))}
+            {resources.length > 0 && visible.length === 0 && (
+              <div className="board-empty"><span className="board-empty-pin" aria-hidden="true" /><h2>No matches</h2><p>Nothing on the board matches that search.</p><button type="button" className="btn ghost" onClick={() => { setQuery(''); setFilter('all'); }}>Show everything</button></div>
+            )}
+            {visible.map((r, i) => {
+              const id = r.id || r.title;
+              const mark = marks[id] || {};
+              return (
+              <article className={`resource-card kind-${r.kind} ${mark.resolved ? 'resolved' : ''}`} key={id} style={{ '--tilt': `${(i % 3) - 1}deg` }}>
+                <span className="resource-pin" aria-hidden="true" />
+                <div className="resource-card-top"><span className={`pill ${r.kind === 'stuck' ? 'lime' : ''}`}>{kindLabel[r.kind] || r.kind}</span>{r.topic && <span className="pill">{r.topic}</span>}</div>
+                <h2>{r.title}</h2><p>by {r.by || 'Circle member'}</p>
+                <div className="resource-actions">
+                  <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.helpful)} onClick={() => toggleMark(id, 'helpful')}>{mark.helpful ? 'Helpful ✓' : 'Helpful'}</button>
+                  <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.resolved)} onClick={() => toggleMark(id, 'resolved')}>{mark.resolved ? 'Resolved ✓' : 'Mark resolved'}</button>
+                </div>
+              </article>);})}
           </div>
         </div>
       </section>
-    </>
+    </div>
   );
 }

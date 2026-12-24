@@ -13,7 +13,7 @@ export function SegmentedControl({ label, value, labels, onChange }) {
         {labels.map((text, i) => {
           const n = i + 1;
           return (
-            <button key={text} type="button" className={`${n <= value ? 'filled' : ''} ${n === value ? 'selected' : ''}`}
+            <button key={text} type="button" className={n === value ? 'selected' : ''}
               aria-pressed={n === value} aria-label={`${label}: ${text}`} onClick={() => onChange(n)}>
               <span>{n}</span><small>{text}</small>
             </button>

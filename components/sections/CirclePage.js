@@ -1,68 +1,152 @@
 'use client';
+import { useEffect, useState } from 'react';
 // Circle page. Route file: app/circle/page.js
-export default function CirclePage({ s, up, topic, peerCount, allMembers, messages, msgText, setMsgText, circleCall, createCircle, joinCode, setJoinCode, joinCircle, copied, setCopied }) {
+// Visual identity: a dark room. Members orbit the room code.
+export default function CirclePage({ s, up, topic, summary, peerCount, allMembers, messages, msgText, setMsgText, circleCall, circleAction, circleData, createCircle, joinCode, setJoinCode, joinCircle, copied, setCopied, circleMsg, setCircleMsg, startSession }) {
+  const circle = circleData?.circle || {};
+  const isAdmin = Boolean(circleData?.me?.isAdmin);
+  const displayName = circle.name || s.circleName || `${s.course || 'Study'} Circle`;
+  const inviteUrl = typeof window !== 'undefined' && s.circleCode ? `${window.location.origin}/circle.html?join=${s.circleCode}` : '';
+  const inviteText = `Join my StudyPulse circle ${displayName} for ${s.course} ${topic}. Room code: ${s.circleCode}. ${inviteUrl}`;
+  const [settings, setSettings] = useState({ name:'', course:'', topic:'', sharedTargetMinutes:25, capacity:12, pinnedAnnouncement:'' });
+  const [now, setNow] = useState(Date.now());
+  useEffect(()=>{ if(circleData?.circle) setSettings({name:circle.name||'',course:circle.course||s.course||'',topic:circle.topic||topic||'',sharedTargetMinutes:circle.sharedTargetMinutes||25,capacity:circle.capacity||12,pinnedAnnouncement:circle.pinnedAnnouncement||''}); },[circleData?.circle?.code,circleData?.circle?.name,circleData?.circle?.pinnedAnnouncement]);
+  useEffect(()=>{const iv=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(iv);},[]);
+  const countdown = circle.startTogetherAt ? Math.max(0, Math.ceil((circle.startTogetherAt-now)/1000)) : 0;
+  const confirmAction = (label, fn) => { if (window.confirm(label)) fn(); };
   return (
-    <>
-    <div className="page-head">
-      <div className="kicker">{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</div>
-      <p className="page-head-note">Your people, in one place.</p>
-    </div>
-      <section>
-        <div className="section-no">02. CIRCLE</div><h2 className="mega">Accountability circle</h2>
-        <p className="sub">2 to 5 students. Same topic. Start together.</p>
-        <div className="grid">
-          <div className="card">
+    <div className="section-page circle-page">
+      <header className="page-hero circle-hero">
+        <div className="page-breadcrumb"><span>StudyPulse</span><i>/</i><b>Circle</b><em>{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</em></div>
+        <div className="circle-hero-grid">
+          <div>
+            <div className="page-eyebrow light">Your people</div>
+            <h1>Circle</h1>{s.joined && <p className="circle-display-name">{displayName}</p>}
+            <p className="room-identity">{s.course || 'Your course'}{topic ? ` · ${topic}` : ''}</p><p className="page-purpose">Start together. See who is here, who is studying and who finished.</p><p className="shared-target"><span>Shared target</span><b>{circle.sharedTargetMinutes ? `${circle.sharedTargetMinutes} min · ${circle.intensity || s.plan?.intensity || 'steady'}` : (topic || 'Choose a topic')}</b>{s.circleCode && <small>Code {s.circleCode} · {allMembers.length} member{allMembers.length===1?'':'s'}</small>}</p>
+            <div className="circle-hero-stats" aria-label="Circle status">
+              <div><b>{allMembers.length}</b><span>in the room</span></div>
+              <div><b>{peerCount}</b><span>classmates</span></div>
+              <div><b>{circle.streak || 0}</b><span>day streak</span></div>
+            </div>
+          </div>
+          <div className="circle-room" aria-label="Circle room">
+            <span className="circle-room-ring" aria-hidden="true" />
+            <span className="circle-room-ring ring-two" aria-hidden="true" />
+            <div className="circle-room-core">
+              <span>{s.joined && s.circleCode ? 'Room code' : 'No room yet'}</span>
+              <b>{s.joined && s.circleCode ? s.circleCode : '······'}</b>
+              <small>{s.joined ? (peerCount ? `${peerCount} peer${peerCount === 1 ? '' : 's'} here` : 'Waiting for peers') : 'Create or join below'}</small>
+            </div>
+            {(allMembers.length ? allMembers.slice(0, 5) : [{ id: 'empty', name: 'You?', progress: 0 }]).map((m, i, arr) => {
+              const a = (i / Math.max(1, arr.length)) * Math.PI * 2 - Math.PI / 2;
+              return (
+                <div key={m.id} className="circle-orbit-person" style={{ left: `${50 + 39 * Math.cos(a)}%`, top: `${50 + 39 * Math.sin(a)}%` }}>
+                  <span>{m.name[0]}</span><b>{m.name.replace(' (you)', '')}</b>{m.demo && <em className="demo-tag">demo</em>}<small>{m.status || 'ready'} · {m.progress}%</small>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      <section className="page-section circle-content">
+        {circle.pinnedAnnouncement && <div className="card pinned-announcement"><span>Pinned by admin</span><b>{circle.pinnedAnnouncement}</b></div>}
+        {countdown > 0 && <div className="card start-together"><b>Starting together in {countdown}s</b><button className="btn lime" onClick={() => startSession(false)}>Join session now</button></div>}
+        <div className="circle-layout">
+          <div className="card circle-invite-card">{circleMsg && <p className="circle-msg" role="status">{circleMsg}</p>}
+            <div className="kicker">Invite</div>
             {s.joined && s.circleCode ? <>
-              <label>Room code</label>
+              <h2>Bring your people in</h2>
+              <p className="muted">Send the code. When they join, they appear in this room.</p>
               <div className="room-code">{s.circleCode}</div>
               <button className="btn lime" onClick={async () => {
-                const text = `Join my StudyPulse circle for ${s.course} ${topic}. Room code: ${s.circleCode}`;
-                try { await navigator.clipboard.writeText(text); setCopied(true); } catch {}
+                try { await navigator.clipboard.writeText(inviteText); setCopied(true); setCircleMsg('Invite copied.'); } catch { setCopied(false); setCircleMsg(`Copy did not work here. Room code: ${s.circleCode}`); }
               }}>{copied ? 'Invite copied' : 'Copy invite'}</button>
               {typeof navigator !== 'undefined' && navigator.share && (
-                <button className="btn ghost" onClick={() => navigator.share({ title: 'StudyPulse circle', text: `Join my StudyPulse circle. Room code: ${s.circleCode}`, url: window.location.href }).catch(() => {})}>Share invite</button>
+                <button className="btn ghost" onClick={() => navigator.share({ title: 'StudyPulse circle', text: inviteText, url: inviteUrl }).catch(() => setCircleMsg('Share was cancelled. Copy the invite instead.'))}>Share invite</button>
               )}
               <p><span className="dot" />You are in. {peerCount === 0 ? 'Waiting for peers.' : `${peerCount} peer${peerCount === 1 ? '' : 's'} here.`}</p>
             </> : <>
-              <h3>No circle yet</h3>
+              <h2>No circle yet</h2>
               <p className="muted">Create one and invite classmates, or join with their code.</p>
+              <label htmlFor="circle-name">Circle name optional</label><input id="circle-name" placeholder="PHY 101 Circle" value={s.circleName||''} onChange={e=>up({circleName:e.target.value})} />
+              <label htmlFor="circle-capacity">Capacity</label><input id="circle-capacity" type="number" min="2" max="50" value={s.circleCapacity||12} onChange={e=>up({circleCapacity:Number(e.target.value)})} />
               <button className="btn lime" onClick={createCircle}>Create a circle</button>
-              <label>Join with room code</label>
-              <input placeholder="e.g. K7QX2M" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())} />
+              <label htmlFor="circle-room-code">Join with room code</label>
+              <input id="circle-room-code" autoComplete="off" placeholder="e.g. K7QX2M" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())} />
               <button className="btn" disabled={!joinCode.trim()} onClick={() => joinCircle()}>Join circle</button>
             </>}
-            <label>Check-in message</label>
-            <input placeholder="In. Phone on silent, 25 minutes." value={s.checkin} onChange={e => up({ checkin: e.target.value })} />
+            <label htmlFor="circle-checkin">Check-in message</label>
+            <input id="circle-checkin" placeholder="In. Phone on silent, 25 minutes." value={s.checkin} onChange={e => up({ checkin: e.target.value })} />
           </div>
-          <div className="card">
-            <h3>Who is here</h3>
-            {allMembers.length === 0 && <div className="empty-card"><p className="muted">Nobody here yet. Create or join a circle above.</p></div>}
+
+          <div className="card circle-members-card">
+            <div className="kicker">Presence</div>
+            <h2>Who is here</h2>
+            {allMembers.length === 0 && <div className="empty-card"><p className="muted">Nobody here yet. Create or join a circle.</p></div>}
             {allMembers.map(m => (
               <div className="member" key={m.id}>
                 <div className={`avatar ${m.demo ? 'demo' : ''}`}>{m.name[0]}</div>
                 <div className="grow">
-                  <b>{m.name}</b> {m.demo && <span className="pill">demo peer</span>}
-                  <div className="small muted"><span className={`dot ${m.online ? '' : 'off'}`} />{m.status} · {m.topic}</div>
+                  <b>{m.name}</b> {m.isAdmin && <span className="pill admin-pill">👑 Admin</span>} {m.demo && <span className="pill">demo peer</span>}
+                  <div className="small muted"><span className={`dot ${m.online ? '' : 'off'}`} />{m.status} · {m.topic}{m.lastSeenAt ? ` · last active ${new Date(m.lastSeenAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}` : ''}</div>
                   {m.checkin && <div className="small">“{m.checkin}”</div>}
                   <div className="bar limebar"><i style={{ width: `${m.progress}%` }} /></div>
-                  <div className="small muted">{m.progress}% through session</div>
+                  <div className="small muted">{m.progress}% through session · {m.online ? ((m.status==='studying'||m.status==='focusing')?'Focusing now':m.progress>=100?'Finished':'Here, ready') : 'Offline'}</div>{s.joined && !m.name.includes('(you)') && <div className="encourage-row">
+                  <button className="btn ghost small-btn" onClick={async()=>{await circleCall('message',{text:`${m.name}, keep going. You are close.`,kind:'encourage',targetUserId:m.id});setCircleMsg(`Encouragement sent to ${m.name}.`);}}>Encourage</button>
+                  <button className="btn ghost small-btn" onClick={async()=>{await circleCall('message',{text:`${m.name}, still with us? Start when ready.`,kind:'nudge',targetUserId:m.id});setCircleMsg(`Nudge sent to ${m.name}.`);}}>Nudge</button>
+                  {isAdmin && <><button className="btn ghost small-btn" onClick={()=>confirmAction(`Make ${m.name} admin?`,()=>circleAction('circles:transferAdmin',{targetUserId:m.id},`${m.name} is now admin.`))}>Make admin</button><button className="btn ghost small-btn" onClick={()=>confirmAction(`Remove ${m.name} from this circle?`,()=>circleAction('circles:removeMember',{targetUserId:m.id},`${m.name} removed.`))}>Remove</button></>}
+                  <button className="btn ghost small-btn" onClick={()=>circleAction('circles:reportMember',{targetUserId:m.id,reason:'Reported from circle member list'},'Report sent.')}>Report</button>
+                  <button className="btn ghost small-btn" onClick={()=>confirmAction(`Block ${m.name}? You will not see their circle messages.`,()=>circleAction('circles:blockMember',{targetUserId:m.id,blocked:true},`${m.name} blocked.`))}>Block</button>
+                </div>}
                 </div>
               </div>
             ))}
             {s.joined && peerCount === 0 && <p className="muted small">Share code <b>{s.circleCode}</b> to invite people.</p>}
           </div>
-          <div className="card">
-            <h3>Circle check-ins</h3>
+
+          <div className="card circle-settings-card">
+            <div className="kicker">Circle settings</div><h2>{displayName}</h2>
+            <p className="muted small">{allMembers.length}/{circle.capacity||s.circleCapacity||12} members · {circle.streak||0} day forgiving streak · {isAdmin?'You are admin':'Admin controls are for the creator'}</p>
+            {s.joined && <>
+              <button className="btn lime" onClick={()=>circleAction('circles:startTogether',{delaySeconds:10},'Countdown started. Your circle was notified.')}>Start together in 10s</button>
+              <button className="btn ghost" onClick={async()=>{if('Notification' in window){const p=await Notification.requestPermission();setCircleMsg(p==='granted'?'Browser notifications on.':'Browser notifications not granted. In-app toasts still work.');}else setCircleMsg('Browser notifications are not supported here. In-app toasts still work.');}}>Enable notifications</button>
+              <button className="btn ghost" onClick={()=>circleAction('circles:setMuted',{muted:!circleData?.me?.muted},circleData?.me?.muted?'Notifications unmuted.':'Notifications muted.')}>{circleData?.me?.muted?'Unmute notifications':'Mute notifications'}</button>
+              <button className="btn ghost" onClick={()=>circleAction('circles:markNotificationsRead',{},'Notifications marked read.')}>Mark notifications read</button>
+            </>}
+            {(circleData?.notifications||[]).slice(0,5).map(n=><div className="msg" key={n.id}><b>{n.from}</b> {n.kind}<br/>{n.text}</div>)}
+            {isAdmin && <div className="circle-admin-form">
+              <label>Circle name<input value={settings.name} onChange={e=>setSettings({...settings,name:e.target.value})} /></label>
+              <label>Course<input value={settings.course} onChange={e=>setSettings({...settings,course:e.target.value})} /></label>
+              <label>Topic<input value={settings.topic} onChange={e=>setSettings({...settings,topic:e.target.value})} /></label>
+              <label>Shared target minutes<input type="number" min="1" max="480" value={settings.sharedTargetMinutes} onChange={e=>setSettings({...settings,sharedTargetMinutes:Number(e.target.value)})} /></label>
+              <label>Capacity<input type="number" min="2" max="50" value={settings.capacity} onChange={e=>setSettings({...settings,capacity:Number(e.target.value)})} /></label>
+              <label>Pinned announcement<textarea value={settings.pinnedAnnouncement} onChange={e=>setSettings({...settings,pinnedAnnouncement:e.target.value})} /></label>
+              <button className="btn" onClick={()=>circleAction('circles:updateCircleSettings',settings,'Circle settings saved.')}>Save settings</button>
+              <button className="btn ghost" onClick={()=>confirmAction('Reset invite code? Old code will stop working.',async()=>{const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';const code=Array.from({length:6},()=>chars[Math.floor(Math.random()*chars.length)]).join('');await circleAction('circles:resetCode',{newCode:code},`Invite code reset to ${code}.`);})}>Reset invite code</button>
+              <button className="btn ghost danger" onClick={()=>confirmAction('Delete this circle for everyone?',()=>circleAction('circles:deleteCircle',{},'Circle deleted.'))}>Delete circle</button>
+            </div>}
+            {s.joined && <button className="btn ghost danger" onClick={()=>confirmAction('Leave this circle?',()=>circleAction('circles:leaveCircle',{},'You left the circle.'))}>Leave circle</button>}
+          </div>
+          <div className="card circle-activity-card"><div className="kicker">Activity</div><h2>What happened</h2>
+            {!(circleData?.activity||[]).length && <p className="muted small">No activity yet. Joins, starts, finishes, nudges and resources will appear here.</p>}
+            {(circleData?.activity||[]).slice(-20).reverse().map(a=><div className="msg" key={a.id}><b>{a.from}</b> <span className="muted small">{a.kind} · {new Date(a.at).toLocaleTimeString()}</span><br/>{a.text}<div className="encourage-row">{['🔥','👏','💪'].map(e=><button key={e} className="btn ghost small-btn" onClick={()=>circleAction('circles:react',{targetType:'activity',targetId:a.id,emoji:e})}>{e} {(a.reactions||[]).find(r=>r.emoji===e)?.count||''}</button>)}</div></div>)}
+          </div>
+          <div className="card circle-messages-card">
+            <div className="kicker">Check-ins</div>
+            <h2>Keep each other in</h2>
             {messages.length === 0 && <p className="muted small">No messages yet. Send the first gentle check-in.</p>}
-            {messages.map(m => <div className="msg" key={m.id}><b>{m.from}</b> <span className="muted small">{new Date(m.at).toLocaleTimeString()}</span><br />{m.text}</div>)}
-            <label>Message / gentle nudge</label>
-            <input placeholder="Still with us? Two minutes to the break." value={msgText} onChange={e => setMsgText(e.target.value)} />
+            <div className="circle-message-list">
+              {messages.map(m => <div className="msg" key={m.id}><b>{m.from}</b> <span className="muted small">{new Date(m.at).toLocaleTimeString()}</span><br />{m.text}</div>)}
+            </div>
+            <label htmlFor="circle-message">Message / gentle nudge</label>
+            <input id="circle-message" placeholder="Still with us? Two minutes to the break." value={msgText} onChange={e => setMsgText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && s.joined && msgText.trim()) { circleCall('message', { text: msgText }); setMsgText(''); } }} />
             <button className="btn" disabled={!s.joined || !msgText.trim()}
               onClick={async () => { await circleCall('message', { text: msgText }); setMsgText(''); }}>Send check-in</button>
             {!s.joined && <p className="muted small">Join a circle to message.</p>}
           </div>
         </div>
       </section>
-    </>
+    </div>
   );
 }
