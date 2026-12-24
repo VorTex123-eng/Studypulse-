@@ -901,12 +901,22 @@ h3{font-size:18px;line-height:1.3}
 .notification-island-dismiss{align-self:center;width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.13)!important;color:#fff;font-size:19px;line-height:1}
 .notification-island-dismiss:hover{background:rgba(255,255,255,.22)!important}
 @media(max-width:620px){
-  .notification-island{top:calc(8px + env(safe-area-inset-top))}
-  .notification-island.phase-expanded{width:calc(100vw - 18px);height:122px;border-radius:32px}
-  .notification-island-body{gap:11px;padding:15px 14px}
-  .notification-island-avatar{width:44px;height:44px}
-  .notification-island-copy b{font-size:15px}
-  .notification-island-copy p{font-size:12.5px}
+  .notification-island{top:calc(8px + env(safe-area-inset-top));width:138px;height:36px}
+  .notification-island.phase-expanded{width:min(calc(100vw - 24px),348px);height:88px;border-radius:26px}
+  .notification-island.phase-collapsing{width:138px;height:36px}
+  .notification-island-compact{padding:0 10px}
+  .notification-island-mark,.notification-island-avatar.small{width:21px;height:21px}
+  .notification-island-mark{font-size:11px}
+  .notification-island-avatar.small{font-size:10px}
+  .notification-island-pulse{width:28px;height:4px}
+  .notification-island-body{gap:8px;padding:10px 11px}
+  .notification-island-avatar{width:34px;height:34px;font-size:15px}
+  .notification-island-kicker{gap:6px;font-size:9px;letter-spacing:.10em}
+  .notification-island-copy b{font-size:14px;margin-top:2px}
+  .notification-island-copy p{font-size:12px;line-height:1.3;margin-top:2px}
+  .notification-island-actions{flex-direction:row;align-items:center;gap:6px}
+  .notification-island-join{padding:7px 11px;font-size:12px}
+  .notification-island-dismiss{width:26px;height:26px;font-size:17px}
 }
 @media(prefers-reduced-motion:reduce){
   .notification-island,.notification-island-compact,.notification-island-body,.notification-island-pulse{animation:none!important;transition:none!important}

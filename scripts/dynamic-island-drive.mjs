@@ -51,12 +51,13 @@ try {
   await page.waitForFunction(() => document.querySelector('.notification-island')?.classList.contains('phase-expanded'));
   await page.waitForTimeout(650);
   const box = await island.boundingBox();
-  check('expanded island is top-centred and inside mobile viewport', box && box.y < 24 && box.x >= 8 && box.x + box.width <= 404 && box.width > 360);
+  check('expanded island is compact, top-centred and inside 412px viewport', box && box.y < 24 && box.x >= 12 && box.x + box.width <= 400 && box.width <= 348 && box.height <= 92);
   check('sender, message, queue and actions visible', await island.evaluate(el => {
     const text = el.textContent || '';
     return text.includes('Ada nudged you') && text.includes('still with us') && text.includes('+1 waiting') && text.includes('Join');
   }));
   await page.screenshot({ path: `${out}/today-expanded-mobile.png` });
+  await page.screenshot({ path: `${out}/today-expanded-412.png` });
   await page.getByRole('button', { name: /Dismiss notification from Ada/ }).click();
   await page.waitForFunction(() => document.querySelector('.notification-island')?.dataset.notificationId === 'demo-encourage-2');
   await page.waitForFunction(() => document.querySelector('.notification-island')?.classList.contains('phase-expanded'));
@@ -65,6 +66,23 @@ try {
   await page.screenshot({ path: `${out}/today-queue-second-mobile.png` });
   check('no horizontal overflow', await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await context.close();
+
+  const smallContext = await browser.newContext({ viewport: { width: 360, height: 800 }, deviceScaleFactor: 2 });
+  const small = await smallContext.newPage();
+  small.on('pageerror', error => errors.push(error.message));
+  await seed(small);
+  await small.goto('http://localhost:3221/today.html?islandDemo=1');
+  await small.waitForTimeout(700);
+  await small.evaluate(() => window.dispatchEvent(new CustomEvent('studypulse:island-demo', {
+    detail: { id: 'demo-small-1', demo: true, kind: 'encourage', from: 'Zainab', text: 'Keep going. You are close to finishing this block.', at: Date.now() },
+  })));
+  await small.waitForFunction(() => document.querySelector('.notification-island')?.classList.contains('phase-expanded'));
+  await small.waitForTimeout(650);
+  const smallBox = await small.locator('.notification-island').boundingBox();
+  check('expanded island fits compactly inside 360px viewport', smallBox && smallBox.x >= 12 && smallBox.x + smallBox.width <= 348 && smallBox.width <= 336 && smallBox.height <= 92);
+  check('no horizontal overflow at 360px', await small.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  await small.screenshot({ path: `${out}/today-expanded-360.png` });
+  await smallContext.close();
 
   const sessionContext = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2 });
   const session = await sessionContext.newPage();
