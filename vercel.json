@@ -1,0 +1,1 @@
+{"rewrites":[{"destination":"/","source":"/index.html"},{"destination":"/today","source":"/today.html"},{"destination":"/circle","source":"/circle.html"},{"destination":"/session","source":"/session.html"},{"destination":"/board","source":"/board.html"},{"destination":"/progress","source":"/progress.html"},{"destination":"/diagnostic","source":"/diagnostic.html"}]}

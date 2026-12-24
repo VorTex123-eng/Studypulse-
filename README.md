@@ -8,7 +8,7 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 
 ## How it works
 
-1. **Diagnostic.** Add your course, topic, notes or past questions. Answer a few quick questions. Say how you feel today.
+1. **Diagnostic / Upload materials.** This is important, but it does not block the other pages. After sign-in, open it from the side drawer. Upload notes or past questions, add your course and topic, answer a few quick questions, and say how your energy and time look today. StudyPulse uses that to adapt the plan and show the best next step. The LLM will use the same material when it is connected.
 2. **Plan.** Simple rules set the session length and intensity. Low energy means a shorter session. High stress means a gentler one, with time to rest.
 3. **Circle.** Create a room code or join with one. Classmates can check in, share progress and start together.
 4. **Session.** Learn, practise, then write down what still feels fuzzy.
@@ -17,13 +17,15 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 
 ## Tech
 
-- Next.js App Router.
-- Next.js, so there are no hand written .html files. Each `page.js` below compiles to its own HTML page at its own address.
+- Next.js App Router with static export (`output: 'export'` in `next.config.mjs`).
+- `npm run build` writes actual connected HTML files to `out/`: `index.html`, `diagnostic.html`, `today.html`, `circle.html`, `session.html`, `board.html` and `progress.html`.
+- The bottom pill links directly to Today, Circle, Session, Board and Progress. Diagnostic is a secondary side drawer action and links to `/diagnostic.html`. Sign-in and guest land on Today, and unfinished Diagnostic does not block any section.
 - `components/StudyPulseApp.js` is only the shared shell: state, header, side drawer, bottom pill and floating button. No section screen code lives there.
 - `lib/plan.js` has the plan rules. They are simple and tested.
 - `lib/content.js` has local practice content for sample topics.
-- `app/api/ai` calls Gemini when `GEMINI_API_KEY` is set on the server.
-- `app/api/circle` handles circle presence, messages and resources.
+- `api/ai.js` is a standalone Vercel Function. It calls Gemini when `GEMINI_API_KEY` is set on the server.
+- `api/circle.js` is a standalone Vercel Function for circle presence, messages and resources. Static HTML still calls `/api/circle` and `/api/ai`.
+- Convex Phase 1 schema and functions live in `convex/`. The separate StudyPulse Convex project exists and the frontend flag points at its dev deployment. Functions still need one deploy push. See `BACKEND.md`.
 - Progress is saved in localStorage. You can export a backup.
 
 The design uses charcoal, off-white, ash and lime. Lime is an accent, not a full background. The bottom pill keeps the main sections near your thumb.
@@ -32,21 +34,23 @@ The design uses charcoal, off-white, ash and lime. Lime is an accent, not a full
 
 One file per page. Open the file, see that page.
 
-| Page | Address | Route file | Screen code |
+| Page | Connected HTML file | Source route | Screen code |
 |---|---|---|---|
-| Landing | `/` | `app/page.js` | `components/sections/LandingPage.js` |
-| Diagnostic | `/diagnostic` | `app/diagnostic/page.js` | `components/sections/DiagnosticPage.js` |
-| Today | `/today` | `app/today/page.js` | `components/sections/TodayPage.js` |
-| Circle | `/circle` | `app/circle/page.js` | `components/sections/CirclePage.js` |
-| Session | `/session` | `app/session/page.js` | `components/sections/SessionPage.js` |
-| Board | `/board` | `app/board/page.js` | `components/sections/BoardPage.js` |
-| Progress | `/progress` | `app/progress/page.js` | `components/sections/ProgressPage.js` |
+| Landing | `out/index.html` at `/index.html` | `app/page.js` | `components/sections/LandingPage.js` |
+| Diagnostic | `out/diagnostic.html` at `/diagnostic.html` | `app/diagnostic/page.js` | `components/sections/DiagnosticPage.js` |
+| Today | `out/today.html` at `/today.html` | `app/today/page.js` | `components/sections/TodayPage.js` |
+| Circle | `out/circle.html` at `/circle.html` | `app/circle/page.js` | `components/sections/CirclePage.js` |
+| Session | `out/session.html` at `/session.html` | `app/session/page.js` | `components/sections/SessionPage.js` |
+| Board | `out/board.html` at `/board.html` | `app/board/page.js` | `components/sections/BoardPage.js` |
+| Progress | `out/progress.html` at `/progress.html` | `app/progress/page.js` | `components/sections/ProgressPage.js` |
 
-Shared pieces: `components/StudyPulseApp.js` (shell and state), `components/controls.js` (segmented and stepper inputs), `components/MaterialField.js` (notes box), `app/globals.css` (all styling), `lib/` (plan rules, content, state, material reading), `app/api/` (circle and AI routes).
+Shared pieces: `components/StudyPulseApp.js` (shell, state and `.html` navigation), `components/controls.js` (segmented and stepper inputs), `components/MaterialField.js` (notes box), `app/globals.css` (all styling), `lib/` (plan rules, content, state, material reading), `api/circle.js` and `api/ai.js` (standalone Vercel Functions).
+
+For deployment, publish the contents of `out/` as the static site and keep `api/circle.js` plus `api/ai.js` at the project root so Vercel serves them at `/api/circle` and `/api/ai`.
 
 ## Limits
 
-- Circle data is kept in server memory for now. It resets when the server restarts. Convex or Supabase would be the next step.
+- Until the Convex functions are pushed, circles fall back to temporary server-memory sync and the UI says so. Convex code is ready locally, not deployed yet.
 - Sleep, stress and energy are self reported. They only change the plan. This is not medical advice.
 - Local practice covers sample topics. Gemini can explain other topics when a key is set.
 - Scanned PDFs are not supported yet. Paste the text instead.
@@ -58,9 +62,10 @@ npm install
 npm run dev
 npm test
 npm run build
+npm start
 ```
 
-Set `GEMINI_API_KEY` in `.env.local` or Vercel if you want AI explanations.
+`npm start` serves the exported HTML files from `out/` and mounts the root API functions locally. Set `GEMINI_API_KEY` in Vercel if you want AI explanations.
 
 ## Photos
 
@@ -79,4 +84,4 @@ AI tools helped with planning, code and review. Eghosa understands the plan rule
 
 The app starts empty. There are no sample users or fake progress. Demo peers only show with `?demo=true`.
 
-Your material stays on your device for now. The backend will send it to the LLM with your diagnostic when that part is wired up.
+Your material text stays on your device for now. Phase 1 diagnostic sync sends metadata and a content hash only, not the text.
