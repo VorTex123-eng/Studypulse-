@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { backendUnavailable, convexConfig, getGuestIdentity } from '../lib/backend.js';
+
+test('Convex stays disabled without flag and valid URL', () => {
+  assert.equal(convexConfig({}).enabled, false);
+  assert.equal(convexConfig({ NEXT_PUBLIC_CONVEX_URL: 'https://studypulse-test.convex.cloud' }).enabled, false);
+  assert.equal(convexConfig({
+    NEXT_PUBLIC_STUDYPULSE_CONVEX_ENABLED: '1',
+    NEXT_PUBLIC_CONVEX_URL: 'https://studypulse-test.convex.cloud',
+  }).enabled, true);
+  assert.equal(convexConfig({
+    NEXT_PUBLIC_STUDYPULSE_CONVEX_ENABLED: '1',
+    NEXT_PUBLIC_CONVEX_URL: 'https://example.com',
+  }).enabled, false);
+  // Regional deployment URLs carry an extra label and must be accepted.
+  const regional = convexConfig({
+    NEXT_PUBLIC_STUDYPULSE_CONVEX_ENABLED: '1',
+    NEXT_PUBLIC_CONVEX_URL: 'https://lovely-platypus-943.eu-west-1.convex.cloud',
+  });
+  assert.equal(regional.enabled, true);
+  assert.equal(regional.url, 'https://lovely-platypus-943.eu-west-1.convex.cloud');
+});
+
+test('backendUnavailable only matches deployment or network failures', () => {
+  assert.equal(backendUnavailable(new Error("Could not find public function for 'circles:getCircle'.")), true);
+  assert.equal(backendUnavailable(new Error('Failed to fetch')), true);
+  assert.equal(backendUnavailable(new Error('Circle code was not found.')), false);
+  assert.equal(backendUnavailable(new Error('Not a member of this circle.')), false);
+});
+
+test('guest identity is stable on the device and high entropy', () => {
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) || null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const first = getGuestIdentity(storage);
+  const second = getGuestIdentity(storage);
+  assert.deepEqual(second, first);
+  assert.match(first.guestId, /^guest_[a-f0-9]{24}$/);
+  assert.match(first.guestToken, /^[a-f0-9]{64}$/);
+});

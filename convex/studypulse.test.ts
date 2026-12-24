@@ -1,0 +1,137 @@
+/// <reference types="vite/client" />
+import { convexTest } from "convex-test";
+import { describe, expect, test } from "vitest";
+import { api } from "./_generated/api";
+import schema from "./schema";
+import { sha256Hex } from "./lib/sha256";
+
+const modules = import.meta.glob("./**/*.ts");
+const ada = { guestId: "guest_ada_1234567890", guestToken: "ada-token-1234567890-abcdefghijklmnop" };
+const tunde = { guestId: "guest_tunde_12345678", guestToken: "tunde-token-1234567890-abcdefghijklm" };
+
+describe("StudyPulse Convex Phase 1", () => {
+  test("sha256 matches known vectors", () => {
+    expect(sha256Hex("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(sha256Hex("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  });
+
+  test("guest identity, circle ownership, presence, messages and board", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+
+    await expect(t.query(api.identity.me, { ...ada, guestToken: "wrong-token-1234567890-abcdefghijkl" }))
+      .rejects.toThrow(/could not be verified/);
+
+    const created = await t.mutation(api.circles.createCircle, {
+      ...ada, code: "K7QX2M", course: "MTH 101", topic: "Integration",
+      sharedTargetMinutes: 25, intensity: "steady",
+    });
+    expect(created.code).toBe("K7QX2M");
+
+    await expect(t.query(api.circles.getCircle, { ...tunde, code: "K7QX2M" }))
+      .rejects.toThrow(/Join this circle first/);
+
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "K7QX2M" });
+    await t.mutation(api.circles.heartbeat, {
+      ...tunde, code: "K7QX2M", status: "studying", topic: "Integration", progress: 40, checkin: "Starting now",
+    });
+    await t.mutation(api.circles.sendMessage, { ...ada, code: "K7QX2M", kind: "encourage", text: "You have got this." });
+    const resource = await t.mutation(api.board.addResource, {
+      ...tunde, code: "K7QX2M", kind: "pitfall", title: "Forgetting plus C", topic: "Integration",
+    });
+    const mark = await t.mutation(api.board.markResource, { ...ada, resourceId: resource.id, kind: "helpful" });
+    expect(mark.helpfulCount).toBe(1);
+
+    const circle = await t.query(api.circles.getCircle, { ...ada, code: "K7QX2M" });
+    expect(circle.members.map((member: any) => member.name).sort()).toEqual(["Ada", "Tunde"]);
+    expect(circle.members.find((member: any) => member.name === "Tunde").progress).toBe(40);
+    expect(circle.messages.some((message: any) => message.text === "You have got this.")).toBe(true);
+    expect(circle.resources[0].helpfulCount).toBe(1);
+  });
+
+  test("diagnostic, material metadata, idempotent session and progress", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", email: "ada@example.com", isGuest: false });
+    const saved = await t.mutation(api.study.saveDiagnostic, {
+      ...ada,
+      course: "MTH 101", topic: "Integration by Parts", customTopic: "", style: "worked-example",
+      confidence: 2, energy: 2, sleep: 5, stress: 4, timeAvailable: 30, calendar: "Lectures till 4pm",
+      answers: { "0": 1, "1": 0 }, scoreBefore: 33,
+      plan: {
+        minutes: 20, intensity: "light", gapFocus: "foundations",
+        recovery: { minutes: 10, suggestion: "Take a break." },
+        why: ["Your energy is low, so this session is shorter."],
+        topic: "Integration by Parts", style: "worked-example", difficultyStart: 1, burnoutRisk: "elevated",
+      },
+      material: {
+        name: "notes.txt", source: "upload", wordCount: 120, charCount: 800,
+        contentHash: sha256Hex("integration notes"),
+      },
+    });
+    expect(saved.diagnosticId).toBeTruthy();
+    expect(saved.materialId).toBeTruthy();
+
+    const sessionArgs = {
+      ...ada, clientSessionId: "sess-test-1", course: "MTH 101", topic: "Integration by Parts",
+      minutes: 20, correct: 3, answered: 4, score: 75, energy: 2, stress: 4,
+      fuzzy: "Choosing u", reflection: "Examples helped", completedAt: Date.now(),
+    };
+    const first = await t.mutation(api.study.completeSession, sessionArgs);
+    const duplicate = await t.mutation(api.study.completeSession, sessionArgs);
+    expect(first.duplicate).toBe(false);
+    expect(duplicate.duplicate).toBe(true);
+
+    const state = await t.query(api.study.getMyState, ada);
+    expect(state.diagnostic.course).toBe("MTH 101");
+    expect(state.materials[0].wordCount).toBe(120);
+    expect(state.sessions).toHaveLength(1);
+    expect(state.progress.totalSessions).toBe(1);
+    expect(state.progress.totalMinutes).toBe(20);
+  });
+
+  test("circle completeness admin notifications activity safety", async () => {
+    const t=convexTest(schema,modules);
+    await t.mutation(api.identity.ensureGuest,{...ada,name:"Ada",isGuest:true});
+    await t.mutation(api.identity.ensureGuest,{...tunde,name:"Tunde",isGuest:true});
+    await t.mutation(api.circles.createCircle,{...ada,code:"PACK12",course:"PHY 101",topic:"Motion",sharedTargetMinutes:30,intensity:"steady",name:"PHY Circle",capacity:2});
+    await t.mutation(api.circles.joinCircle,{...tunde,code:"PACK12"});
+    let circle=await t.query(api.circles.getCircle,{...ada,code:"PACK12"});
+    const tundeId=circle.members.find((m:any)=>m.name==="Tunde").id;
+    expect(circle.circle.name).toBe("PHY Circle"); expect(circle.me.isAdmin).toBe(true);
+    await expect(t.mutation(api.circles.updateCircleSettings,{...tunde,code:"PACK12",name:"No"})).rejects.toThrow(/Only the circle admin/);
+    await t.mutation(api.circles.updateCircleSettings,{...ada,code:"PACK12",name:"Physics Circle",pinnedAnnouncement:"Start at 7",sharedTargetMinutes:40});
+    await t.mutation(api.circles.sendMessage,{...ada,code:"PACK12",kind:"nudge",text:"Ada nudged you to start",targetUserId:tundeId});
+    circle=await t.query(api.circles.getCircle,{...tunde,code:"PACK12"});
+    expect(circle.notifications[0].kind).toBe("nudge"); expect(circle.circle.pinnedAnnouncement).toBe("Start at 7");
+    const nudgeId=circle.notifications[0].id;
+    await expect(t.mutation(api.circles.markNotificationRead,{...ada,code:"PACK12",notificationId:nudgeId})).rejects.toThrow(/Notification not found/);
+    await t.mutation(api.circles.markNotificationRead,{...tunde,code:"PACK12",notificationId:nudgeId});
+    circle=await t.query(api.circles.getCircle,{...tunde,code:"PACK12"});
+    expect(circle.notifications.find((n:any)=>n.id===nudgeId).readAt).toBeTruthy();
+    await t.mutation(api.circles.setMuted,{...tunde,code:"PACK12",muted:true});
+    await t.mutation(api.circles.sendMessage,{...ada,code:"PACK12",kind:"encourage",text:"Keep going",targetUserId:tundeId});
+    circle=await t.query(api.circles.getCircle,{...tunde,code:"PACK12"}); expect(circle.notifications).toHaveLength(1);
+    const act=circle.activity[0]; await t.mutation(api.circles.react,{...tunde,code:"PACK12",targetType:"activity",targetId:act.id,emoji:"🔥"});
+    await t.mutation(api.circles.startTogether,{...ada,code:"PACK12",delaySeconds:10});
+    await t.mutation(api.circles.reportMember,{...tunde,code:"PACK12",targetUserId:circle.circle.ownerId,reason:"Test"});
+    await t.mutation(api.circles.blockMember,{...tunde,code:"PACK12",targetUserId:circle.circle.ownerId,blocked:true});
+    circle=await t.query(api.circles.getCircle,{...tunde,code:"PACK12"}); expect(circle.members.map((m:any)=>m.name)).toEqual(["Tunde"]);
+    await t.mutation(api.circles.transferAdmin,{...ada,code:"PACK12",targetUserId:tundeId});
+    circle=await t.query(api.circles.getCircle,{...ada,code:"PACK12"}); expect(circle.me.isAdmin).toBe(false);
+    await t.mutation(api.circles.resetCode,{...tunde,code:"PACK12",newCode:"PACK34"});
+    await t.mutation(api.circles.leaveCircle,{...ada,code:"PACK34"});
+    await t.mutation(api.circles.deleteCircle,{...tunde,code:"PACK34"});
+    await expect(t.query(api.circles.getCircle,{...tunde,code:"PACK34"})).rejects.toThrow(/not found/);
+  });
+  test("validation rejects bad codes and impossible scores", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await expect(t.mutation(api.circles.joinCircle, { ...ada, code: "NO" }))
+      .rejects.toThrow(/6 characters/);
+    await expect(t.mutation(api.study.completeSession, {
+      ...ada, clientSessionId: "bad", course: "", topic: "", minutes: 10,
+      correct: 5, answered: 2, energy: 3, stress: 3, fuzzy: "", reflection: "", completedAt: Date.now(),
+    })).rejects.toThrow(/cannot exceed/);
+  });
+});

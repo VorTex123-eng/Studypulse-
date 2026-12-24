@@ -1,0 +1,307 @@
+import { ConvexError, v } from "convex/values";
+import { mutation, query } from "./_generated/server";
+import { guestAuthArgs, requireMembership, requireUser } from "./lib/auth";
+import { boundedInt, cleanCode, cleanLongText, cleanText } from "./lib/validation";
+import { messageKind, presenceStatus } from "./schema";
+
+async function circleByCode(ctx: any, code: string) {
+  const circle = await ctx.db
+    .query("circles")
+    .withIndex("by_code", (q: any) => q.eq("code", code))
+    .unique();
+  if (!circle || circle.archivedAt) throw new ConvexError("Circle code was not found");
+  return circle;
+}
+
+async function upsertPresence(ctx: any, circle: any, user: any, patch: any = {}) {
+  const now = Date.now();
+  const existing = await ctx.db
+    .query("presence")
+    .withIndex("by_circleId_and_userId", (q: any) => q.eq("circleId", circle._id).eq("userId", user._id))
+    .unique();
+  const values = {
+    status: patch.status ?? existing?.status ?? "ready",
+    topic: cleanText(patch.topic ?? existing?.topic ?? circle.topic ?? "", 100, "Topic"),
+    progress: boundedInt(patch.progress ?? existing?.progress ?? 0, 0, 100, "Progress"),
+    checkin: cleanText(patch.checkin ?? existing?.checkin ?? "", 180, "Check-in"),
+    lastSeenAt: now,
+    updatedAt: now,
+  };
+  if (existing) await ctx.db.patch(existing._id, values);
+  else await ctx.db.insert("presence", { circleId: circle._id, userId: user._id, ...values });
+  return values;
+}
+
+export async function addActivity(ctx:any,circleId:any,userId:any,kind:string,text:string){await ctx.db.insert("activity",{circleId,userId,kind,text:cleanText(text,220,"Activity"),createdAt:Date.now()});}
+async function requireAdmin(ctx:any,circle:any,user:any){const m=await requireMembership(ctx,circle._id,user._id);if(circle.ownerId!==user._id&&m.role!=="owner")throw new ConvexError("Only the circle admin can do that");return m;}
+async function joinInternal(ctx: any, circle: any, user: any, role: "owner" | "member") {
+  const now = Date.now();
+  const existing = await ctx.db
+    .query("circleMembers")
+    .withIndex("by_circleId_and_userId", (q: any) => q.eq("circleId", circle._id).eq("userId", user._id))
+    .unique();
+  if (existing) {
+    await ctx.db.patch(existing._id, { lastSeenAt: now });
+  } else {
+    const members=await ctx.db.query("circleMembers").withIndex("by_circleId",(q:any)=>q.eq("circleId",circle._id)).collect();
+    if(members.length>=(circle.capacity??12))throw new ConvexError("This circle is full");
+    await ctx.db.insert("circleMembers", {
+      circleId: circle._id,
+      userId: user._id,
+      role,
+      joinedAt: now,
+      lastSeenAt: now,
+    });
+    await ctx.db.insert("messages", {circleId:circle._id,userId:user._id,kind:"system",text:"joined the circle",createdAt:now});
+    await addActivity(ctx,circle._id,user._id,"joined","joined the circle");
+  }
+  await upsertPresence(ctx, circle, user);
+  return { circleId: circle._id, code: circle.code, role: existing?.role ?? role };
+}
+
+export const createCircle = mutation({
+  args: {
+    ...guestAuthArgs,
+    code: v.string(),
+    course: v.string(),
+    topic: v.string(),
+    sharedTargetMinutes: v.number(),
+    intensity: v.string(),
+    name: v.optional(v.string()),
+    capacity: v.optional(v.number()),
+  },
+  handler: async (ctx: any, args: any) => {
+    const user = await requireUser(ctx, args);
+    const code = cleanCode(args.code);
+    const existing = await ctx.db.query("circles").withIndex("by_code", (q: any) => q.eq("code", code)).unique();
+    if (existing && !existing.archivedAt) throw new ConvexError("That room code is already in use. Try again.");
+    const now = Date.now();
+    const circleId = await ctx.db.insert("circles", {
+      code,
+      ownerId: user._id,
+      course: cleanText(args.course, 80, "Course"),
+      topic: cleanText(args.topic, 100, "Topic"),
+      sharedTargetMinutes: boundedInt(args.sharedTargetMinutes, 1, 480, "Shared target"),
+      intensity: cleanText(args.intensity, 40, "Intensity") || "steady",
+      name: cleanText(args.name||"",80,"Circle name"),
+      capacity: boundedInt(args.capacity??12,2,50,"Circle capacity"),
+      createdAt: now,
+      updatedAt: now,
+    });
+    const circle = await ctx.db.get(circleId);
+    return joinInternal(ctx, circle, user, "owner");
+  },
+});
+
+export const joinCircle = mutation({
+  args: { ...guestAuthArgs, code: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const user = await requireUser(ctx, args);
+    const circle = await circleByCode(ctx, cleanCode(args.code));
+    return joinInternal(ctx, circle, user, circle.ownerId === user._id ? "owner" : "member");
+  },
+});
+
+export const heartbeat = mutation({
+  args: {
+    ...guestAuthArgs,
+    code: v.string(),
+    status: presenceStatus,
+    topic: v.string(),
+    progress: v.number(),
+    checkin: v.string(),
+  },
+  handler: async (ctx: any, args: any) => {
+    const user = await requireUser(ctx, args);
+    const circle = await circleByCode(ctx, cleanCode(args.code));
+    await requireMembership(ctx, circle._id, user._id);
+    const now = Date.now();
+    await ctx.db.patch(user._id, { lastSeenAt: now, updatedAt: now });
+    return upsertPresence(ctx, circle, user, args);
+  },
+});
+
+export const sendMessage = mutation({
+  args: { ...guestAuthArgs, code: v.string(), kind: messageKind, text: v.string(), targetUserId: v.optional(v.id("users")) },
+  handler: async (ctx: any, args: any) => {
+    const user = await requireUser(ctx, args);
+    const circle = await circleByCode(ctx, cleanCode(args.code));
+    await requireMembership(ctx, circle._id, user._id);
+    const text = cleanLongText(args.text, 500, "Message");
+    if (!text) throw new ConvexError("Message is required");
+    const now = Date.now();
+    const recent = await ctx.db
+      .query("messages")
+      .withIndex("by_userId_and_createdAt", (q: any) => q.eq("userId", user._id).gt("createdAt", now - 60_000))
+      .take(21);
+    if (recent.length >= 20) throw new ConvexError("Too many messages. Wait a moment.");
+    let targetMember=null;
+    if(args.targetUserId){targetMember=await requireMembership(ctx,circle._id,args.targetUserId);
+      const blocked=await ctx.db.query("blocks").withIndex("by_blockerId_and_blockedUserId",(q:any)=>q.eq("blockerId",args.targetUserId).eq("blockedUserId",user._id)).unique();
+      if(blocked)throw new ConvexError("That member is not receiving nudges from you");
+      if((args.kind==="nudge"||args.kind==="encourage")){
+        const recentNotes=await ctx.db.query("notifications").withIndex("by_fromUserId_and_createdAt",(q:any)=>q.eq("fromUserId",user._id).gt("createdAt",now-300000)).collect();
+        if(recentNotes.filter((n:any)=>n.toUserId===args.targetUserId&&n.kind===args.kind).length>=3)throw new ConvexError("Give them a moment before sending another one");
+      }
+    }
+    const id = await ctx.db.insert("messages", {circleId:circle._id,userId:user._id,kind:args.kind,text,...(args.targetUserId?{targetUserId:args.targetUserId}:{}),createdAt:now});
+    if(args.targetUserId&&(args.kind==="nudge"||args.kind==="encourage")&&!targetMember?.muted){
+      await ctx.db.insert("notifications",{circleId:circle._id,fromUserId:user._id,toUserId:args.targetUserId,kind:args.kind,text,createdAt:now});
+    }
+    await addActivity(ctx,circle._id,user._id,args.kind,text);
+    await upsertPresence(ctx, circle, user);
+    return { id, createdAt: now };
+  },
+});
+
+export const getCircle = query({
+  args: { ...guestAuthArgs, code: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const user = await requireUser(ctx, args);
+    const circle = await circleByCode(ctx, cleanCode(args.code));
+    await requireMembership(ctx, circle._id, user._id);
+
+    const [memberRows, presenceRows, messageRows, resourceRows, activityRows, notificationRows, reactionRows, blockRows, sessionRows] = await Promise.all([
+      ctx.db.query("circleMembers").withIndex("by_circleId", (q: any) => q.eq("circleId", circle._id)).collect(),
+      ctx.db.query("presence").withIndex("by_circleId", (q: any) => q.eq("circleId", circle._id)).collect(),
+      ctx.db.query("messages").withIndex("by_circleId_and_createdAt", (q: any) => q.eq("circleId", circle._id)).order("desc").take(50),
+      ctx.db.query("resources").withIndex("by_circleId_and_createdAt", (q: any) => q.eq("circleId", circle._id)).order("desc").take(50),
+      ctx.db.query("activity").withIndex("by_circleId_and_createdAt",(q:any)=>q.eq("circleId",circle._id)).order("desc").take(50),
+      ctx.db.query("notifications").withIndex("by_toUserId_and_createdAt",(q:any)=>q.eq("toUserId",user._id)).order("desc").take(30),
+      ctx.db.query("reactions").withIndex("by_circleId_and_createdAt",(q:any)=>q.eq("circleId",circle._id)).order("desc").take(200),
+      ctx.db.query("blocks").withIndex("by_blockerId",(q:any)=>q.eq("blockerId",user._id)).collect(),
+      ctx.db.query("sessions").withIndex("by_circleId_and_completedAt",(q:any)=>q.eq("circleId",circle._id)).order("desc").take(200),
+    ]);
+    const users = new Map<string, any>();
+    for (const row of memberRows) {
+      const memberUser = await ctx.db.get(row.userId);
+      if (memberUser) users.set(row.userId, memberUser);
+    }
+    const presenceByUser = new Map<string, any>(presenceRows.map((row: any) => [row.userId, row]));
+    const members = memberRows
+      .filter((row: any) => users.has(row.userId))
+      .map((row: any) => {
+        const memberUser = users.get(row.userId);
+        const presence = presenceByUser.get(row.userId);
+        return {
+          id: row.userId,
+          name: memberUser.name,
+          role: row.role,
+          isAdmin: circle.ownerId===row.userId || row.role==="owner",
+          muted: Boolean(row.muted),
+          joinedAt: row.joinedAt,
+          status: !presence ? "away" : Date.now()-presence.lastSeenAt>300000 ? "away" : Date.now()-presence.lastSeenAt>90000 ? "idle" : presence.status,
+          topic: presence?.topic ?? circle.topic,
+          progress: presence?.progress ?? 0,
+          checkin: presence?.checkin ?? "",
+          lastSeenAt: presence?.lastSeenAt ?? row.lastSeenAt,
+        };
+      });
+    const nameFor = async (userId: string) => users.get(userId)?.name ?? (await ctx.db.get(userId))?.name ?? "Student";
+    const messages = [];
+    for (const row of [...messageRows].reverse()) {
+      messages.push({
+        id: row._id,
+        from: await nameFor(row.userId),
+        fromUserId: row.userId,
+        kind: row.kind,
+        text: row.text,
+        at: row.createdAt,
+        targetUserId: row.targetUserId ?? null,
+      });
+    }
+    const resources = [];
+    for (const row of resourceRows) {
+      resources.push({
+        id: row._id,
+        kind: row.kind,
+        title: row.title,
+        topic: row.topic,
+        body: row.body ?? "",
+        by: await nameFor(row.ownerId),
+        ownerId: row.ownerId,
+        helpfulCount: row.helpfulCount,
+        resolved: row.resolved,
+        createdAt: row.createdAt,
+      });
+    }
+    const blockedIds=blockRows.map((b:any)=>b.blockedUserId);
+    const reactionMap=new Map<string,any>();
+    for(const r of reactionRows){const key=`${r.targetId}|${r.emoji}`;const cur=reactionMap.get(key)||{targetId:r.targetId,emoji:r.emoji,count:0};cur.count++;reactionMap.set(key,cur);}
+    const reactionCounts=[...reactionMap.values()];
+    const activity=[]; for(const row of [...activityRows].reverse()) activity.push({id:row._id,from:await nameFor(row.userId),fromUserId:row.userId,kind:row.kind,text:row.text,at:row.createdAt,reactions:reactionCounts.filter((r:any)=>r.targetId===row._id)});
+    const notifications=[]; for(const row of notificationRows.filter((n:any)=>n.circleId===circle._id)) notifications.push({id:row._id,from:await nameFor(row.fromUserId),fromUserId:row.fromUserId,kind:row.kind,text:row.text,at:row.createdAt,readAt:row.readAt??null});
+    const days=new Set(sessionRows.map((x:any)=>new Date(x.completedAt).toDateString())); let streak=0; const cursor=new Date(); let misses=0;
+    if(!days.has(cursor.toDateString()))cursor.setDate(cursor.getDate()-1);
+    while(true){if(days.has(cursor.toDateString())){streak++;misses=0;}else{misses++;if(misses>1||streak===0)break;}cursor.setDate(cursor.getDate()-1);if(streak>365)break;}
+    const myMember=memberRows.find((m:any)=>m.userId===user._id);
+    return {
+      circle: {
+        id: circle._id,
+        code: circle.code,
+        course: circle.course,
+        topic: circle.topic,
+        sharedTargetMinutes: circle.sharedTargetMinutes,
+        intensity: circle.intensity,
+        ownerId: circle.ownerId,
+        createdAt: circle.createdAt,
+        name: circle.name || "",
+        capacity: circle.capacity ?? 12,
+        pinnedAnnouncement: circle.pinnedAnnouncement || "",
+        startTogetherAt: circle.startTogetherAt ?? null,
+        streak,
+      },
+      me:{id:user._id,isAdmin:circle.ownerId===user._id||myMember?.role==="owner",muted:Boolean(myMember?.muted)},
+      members: members.filter((m:any)=>!blockedIds.includes(m.id)),
+      messages: messages.filter((m:any)=>!blockedIds.includes(m.fromUserId)),
+      resources,
+      activity: activity.filter((a:any)=>!blockedIds.includes(a.fromUserId)),
+      notifications,
+      reactionCounts,
+      blockedIds,
+    };
+  },
+});
+
+export const myCircles = query({
+  args: guestAuthArgs,
+  handler: async (ctx: any, args: any) => {
+    const user = await requireUser(ctx, args);
+    const memberships = await ctx.db
+      .query("circleMembers")
+      .withIndex("by_userId", (q: any) => q.eq("userId", user._id))
+      .collect();
+    const circles = [];
+    for (const membership of memberships) {
+      const circle = await ctx.db.get(membership.circleId);
+      if (circle && !circle.archivedAt) {
+        circles.push({
+          id: circle._id,
+          code: circle.code,
+          course: circle.course,
+          topic: circle.topic,
+          role: membership.role,
+          name: circle.name || "",
+          capacity: circle.capacity ?? 12,
+          sharedTargetMinutes: circle.sharedTargetMinutes,
+          intensity: circle.intensity,
+        });
+      }
+    }
+    return circles;
+  },
+});
+
+export const updateCircleSettings = mutation({args:{...guestAuthArgs,code:v.string(),name:v.optional(v.string()),course:v.optional(v.string()),topic:v.optional(v.string()),sharedTargetMinutes:v.optional(v.number()),intensity:v.optional(v.string()),capacity:v.optional(v.number()),pinnedAnnouncement:v.optional(v.string())},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireAdmin(ctx,circle,user);const patch:any={updatedAt:Date.now()};if(args.name!==undefined)patch.name=cleanText(args.name,80,"Circle name");if(args.course!==undefined)patch.course=cleanText(args.course,80,"Course");if(args.topic!==undefined)patch.topic=cleanText(args.topic,100,"Topic");if(args.sharedTargetMinutes!==undefined)patch.sharedTargetMinutes=boundedInt(args.sharedTargetMinutes,1,480,"Shared target");if(args.intensity!==undefined)patch.intensity=cleanText(args.intensity,40,"Intensity");if(args.capacity!==undefined)patch.capacity=boundedInt(args.capacity,2,50,"Circle capacity");if(args.pinnedAnnouncement!==undefined)patch.pinnedAnnouncement=cleanLongText(args.pinnedAnnouncement,300,"Announcement");await ctx.db.patch(circle._id,patch);await addActivity(ctx,circle._id,user._id,"settings","updated circle settings");return patch;}});
+export const resetCode = mutation({args:{...guestAuthArgs,code:v.string(),newCode:v.string()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireAdmin(ctx,circle,user);const newCode=cleanCode(args.newCode);const existing=await ctx.db.query("circles").withIndex("by_code",(q:any)=>q.eq("code",newCode)).unique();if(existing&&existing._id!==circle._id&&!existing.archivedAt)throw new ConvexError("That room code is already in use. Try again.");await ctx.db.patch(circle._id,{code:newCode,updatedAt:Date.now()});await addActivity(ctx,circle._id,user._id,"settings","reset the invite code");return{code:newCode};}});
+export const transferAdmin = mutation({args:{...guestAuthArgs,code:v.string(),targetUserId:v.id("users")},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireAdmin(ctx,circle,user);const target=await requireMembership(ctx,circle._id,args.targetUserId);const mine=await requireMembership(ctx,circle._id,user._id);await ctx.db.patch(target._id,{role:"owner"});if(target._id!==mine._id)await ctx.db.patch(mine._id,{role:"member"});await ctx.db.patch(circle._id,{ownerId:args.targetUserId,updatedAt:Date.now()});await addActivity(ctx,circle._id,user._id,"admin","transferred admin");return{ownerId:args.targetUserId};}});
+export const removeMember = mutation({args:{...guestAuthArgs,code:v.string(),targetUserId:v.id("users")},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireAdmin(ctx,circle,user);if(args.targetUserId===circle.ownerId)throw new ConvexError("Transfer admin before removing the admin");const target=await requireMembership(ctx,circle._id,args.targetUserId);await ctx.db.delete(target._id);const pres=await ctx.db.query("presence").withIndex("by_circleId_and_userId",(q:any)=>q.eq("circleId",circle._id).eq("userId",args.targetUserId)).unique();if(pres)await ctx.db.delete(pres._id);await addActivity(ctx,circle._id,user._id,"admin","removed a member");return{removed:true};}});
+export const leaveCircle = mutation({args:{...guestAuthArgs,code:v.string()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));const mine=await requireMembership(ctx,circle._id,user._id);const members=await ctx.db.query("circleMembers").withIndex("by_circleId",(q:any)=>q.eq("circleId",circle._id)).collect();if(circle.ownerId===user._id&&members.length>1)throw new ConvexError("Transfer admin before leaving");await addActivity(ctx,circle._id,user._id,"left","left the circle");await ctx.db.delete(mine._id);const pres=await ctx.db.query("presence").withIndex("by_circleId_and_userId",(q:any)=>q.eq("circleId",circle._id).eq("userId",user._id)).unique();if(pres)await ctx.db.delete(pres._id);if(members.length<=1)await ctx.db.patch(circle._id,{archivedAt:Date.now(),updatedAt:Date.now()});return{left:true};}});
+export const deleteCircle = mutation({args:{...guestAuthArgs,code:v.string()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireAdmin(ctx,circle,user);await ctx.db.patch(circle._id,{archivedAt:Date.now(),updatedAt:Date.now()});return{deleted:true};}});
+export const setMuted = mutation({args:{...guestAuthArgs,code:v.string(),muted:v.boolean()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));const mine=await requireMembership(ctx,circle._id,user._id);await ctx.db.patch(mine._id,{muted:args.muted,lastSeenAt:Date.now()});return{muted:args.muted};}});
+export const markNotificationsRead = mutation({args:{...guestAuthArgs,code:v.string()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireMembership(ctx,circle._id,user._id);const rows=await ctx.db.query("notifications").withIndex("by_toUserId_and_createdAt",(q:any)=>q.eq("toUserId",user._id)).collect();let count=0;for(const row of rows)if(row.circleId===circle._id&&!row.readAt){await ctx.db.patch(row._id,{readAt:Date.now()});count++;}return{count};}});
+export const markNotificationRead = mutation({args:{...guestAuthArgs,code:v.string(),notificationId:v.id("notifications")},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireMembership(ctx,circle._id,user._id);const row=await ctx.db.get(args.notificationId);if(!row||row.circleId!==circle._id||row.toUserId!==user._id)throw new ConvexError("Notification not found");if(!row.readAt)await ctx.db.patch(row._id,{readAt:Date.now()});return{read:true};}});
+export const startTogether = mutation({args:{...guestAuthArgs,code:v.string(),delaySeconds:v.number()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireMembership(ctx,circle._id,user._id);const at=Date.now()+boundedInt(args.delaySeconds,5,300,"Countdown")*1000;await ctx.db.patch(circle._id,{startTogetherAt:at,startTogetherBy:user._id,updatedAt:Date.now()});const members=await ctx.db.query("circleMembers").withIndex("by_circleId",(q:any)=>q.eq("circleId",circle._id)).collect();for(const m of members)if(m.userId!==user._id&&!m.muted)await ctx.db.insert("notifications",{circleId:circle._id,fromUserId:user._id,toUserId:m.userId,kind:"start-together",text:"Start together soon. Join the session.",createdAt:Date.now()});await addActivity(ctx,circle._id,user._id,"started","started a together countdown");return{startTogetherAt:at};}});
+export const react = mutation({args:{...guestAuthArgs,code:v.string(),targetType:v.string(),targetId:v.string(),emoji:v.string()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireMembership(ctx,circle._id,user._id);const emoji=cleanText(args.emoji,8,"Reaction",true);const existing=(await ctx.db.query("reactions").withIndex("by_circleId_and_targetId",(q:any)=>q.eq("circleId",circle._id).eq("targetId",args.targetId)).collect()).find((r:any)=>r.userId===user._id&&r.emoji===emoji);if(existing){await ctx.db.delete(existing._id);return{active:false};}await ctx.db.insert("reactions",{circleId:circle._id,userId:user._id,targetType:cleanText(args.targetType,30,"Target type"),targetId:cleanText(args.targetId,100,"Target",true),emoji,createdAt:Date.now()});return{active:true};}});
+export const reportMember = mutation({args:{...guestAuthArgs,code:v.string(),targetUserId:v.id("users"),reason:v.string()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireMembership(ctx,circle._id,user._id);await requireMembership(ctx,circle._id,args.targetUserId);await ctx.db.insert("reports",{circleId:circle._id,reporterId:user._id,reportedUserId:args.targetUserId,reason:cleanLongText(args.reason,300,"Report reason")||"Reported from circle",createdAt:Date.now()});return{reported:true};}});
+export const blockMember = mutation({args:{...guestAuthArgs,code:v.string(),targetUserId:v.id("users"),blocked:v.boolean()},handler:async(ctx:any,args:any)=>{const user=await requireUser(ctx,args);const circle=await circleByCode(ctx,cleanCode(args.code));await requireMembership(ctx,circle._id,user._id);const existing=await ctx.db.query("blocks").withIndex("by_blockerId_and_blockedUserId",(q:any)=>q.eq("blockerId",user._id).eq("blockedUserId",args.targetUserId)).unique();if(args.blocked&&!existing)await ctx.db.insert("blocks",{blockerId:user._id,blockedUserId:args.targetUserId,createdAt:Date.now()});if(!args.blocked&&existing)await ctx.db.delete(existing._id);return{blocked:args.blocked};}});

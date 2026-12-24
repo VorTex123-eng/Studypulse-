@@ -1,0 +1,233 @@
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+// StudyPulse Phase 1 data model.
+// Identity is a device-held guest id plus a high-entropy guest token.
+// Only the SHA-256 hash of the token is stored. Real account sign-in can
+// later attach an auth subject to the same user row without changing the
+// circle, session or progress tables.
+export const presenceStatus = v.union(
+  v.literal("ready"),
+  v.literal("focusing"),
+  v.literal("idle"),
+  v.literal("studying"),
+  v.literal("break"),
+  v.literal("paused"),
+  v.literal("away"),
+  v.literal("finished"),
+);
+export const messageKind = v.union(
+  v.literal("chat"),
+  v.literal("system"),
+  v.literal("checkin"),
+  v.literal("encourage"),
+  v.literal("nudge"),
+  v.literal("stuck"),
+  v.literal("done"),
+);
+export const resourceKind = v.union(
+  v.literal("past-question"),
+  v.literal("note"),
+  v.literal("pitfall"),
+  v.literal("stuck"),
+  v.literal("link"),
+);
+export const planValidator = v.object({
+  minutes: v.number(),
+  intensity: v.string(),
+  gapFocus: v.string(),
+  recovery: v.union(v.null(), v.object({ minutes: v.number(), suggestion: v.string() })),
+  why: v.array(v.string()),
+  topic: v.string(),
+  style: v.string(),
+  difficultyStart: v.number(),
+  burnoutRisk: v.string(),
+});
+
+export default defineSchema({
+  users: defineTable({
+    guestId: v.string(),
+    tokenHash: v.string(),
+    name: v.string(),
+    email: v.optional(v.string()),
+    isGuest: v.boolean(),
+    authSubject: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    lastSeenAt: v.number(),
+  })
+    .index("by_guestId", ["guestId"])
+    .index("by_email", ["email"])
+    .index("by_authSubject", ["authSubject"]),
+
+  circles: defineTable({
+    code: v.string(),
+    name: v.optional(v.string()),
+    capacity: v.optional(v.number()),
+    pinnedAnnouncement: v.optional(v.string()),
+    startTogetherAt: v.optional(v.number()),
+    startTogetherBy: v.optional(v.id("users")),
+    ownerId: v.id("users"),
+    course: v.string(),
+    topic: v.string(),
+    sharedTargetMinutes: v.number(),
+    intensity: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    archivedAt: v.optional(v.number()),
+  })
+    .index("by_code", ["code"])
+    .index("by_ownerId", ["ownerId"]),
+
+  circleMembers: defineTable({
+    circleId: v.id("circles"),
+    userId: v.id("users"),
+    role: v.union(v.literal("owner"), v.literal("member")),
+    muted: v.optional(v.boolean()),
+    joinedAt: v.number(),
+    lastSeenAt: v.number(),
+  })
+    .index("by_circleId", ["circleId"])
+    .index("by_userId", ["userId"])
+    .index("by_circleId_and_userId", ["circleId", "userId"]),
+
+  presence: defineTable({
+    circleId: v.id("circles"),
+    userId: v.id("users"),
+    status: presenceStatus,
+    topic: v.string(),
+    progress: v.number(),
+    checkin: v.string(),
+    lastSeenAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_circleId", ["circleId"])
+    .index("by_userId", ["userId"])
+    .index("by_circleId_and_userId", ["circleId", "userId"]),
+
+  messages: defineTable({
+    circleId: v.id("circles"),
+    userId: v.id("users"),
+    kind: messageKind,
+    text: v.string(),
+    targetUserId: v.optional(v.id("users")),
+    createdAt: v.number(),
+  })
+    .index("by_circleId", ["circleId"])
+    .index("by_circleId_and_createdAt", ["circleId", "createdAt"])
+    .index("by_userId_and_createdAt", ["userId", "createdAt"]),
+
+  resources: defineTable({
+    circleId: v.optional(v.id("circles")),
+    ownerId: v.id("users"),
+    kind: resourceKind,
+    title: v.string(),
+    topic: v.string(),
+    body: v.optional(v.string()),
+    helpfulCount: v.number(),
+    resolved: v.boolean(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_circleId", ["circleId"])
+    .index("by_ownerId", ["ownerId"])
+    .index("by_circleId_and_createdAt", ["circleId", "createdAt"]),
+
+  resourceMarks: defineTable({
+    resourceId: v.id("resources"),
+    userId: v.id("users"),
+    kind: v.union(v.literal("helpful"), v.literal("resolved")),
+    createdAt: v.number(),
+  })
+    .index("by_resourceId", ["resourceId"])
+    .index("by_resourceId_and_userId_and_kind", ["resourceId", "userId", "kind"]),
+
+  notifications: defineTable({
+    circleId: v.id("circles"), fromUserId: v.id("users"), toUserId: v.id("users"),
+    kind: v.union(v.literal("nudge"), v.literal("encourage"), v.literal("start-together")),
+    text: v.string(), readAt: v.optional(v.number()), createdAt: v.number(),
+  }).index("by_toUserId_and_createdAt", ["toUserId", "createdAt"])
+    .index("by_circleId_and_createdAt", ["circleId", "createdAt"])
+    .index("by_fromUserId_and_createdAt", ["fromUserId", "createdAt"]),
+  activity: defineTable({
+    circleId: v.id("circles"), userId: v.id("users"), kind: v.string(), text: v.string(), createdAt: v.number(),
+  }).index("by_circleId_and_createdAt", ["circleId", "createdAt"]),
+  reactions: defineTable({
+    circleId: v.id("circles"), userId: v.id("users"), targetType: v.string(), targetId: v.string(), emoji: v.string(), createdAt: v.number(),
+  }).index("by_circleId_and_createdAt", ["circleId", "createdAt"])
+    .index("by_circleId_and_targetId", ["circleId", "targetId"]),
+  reports: defineTable({
+    circleId: v.id("circles"), reporterId: v.id("users"), reportedUserId: v.id("users"), reason: v.string(), createdAt: v.number(),
+  }).index("by_circleId_and_createdAt", ["circleId", "createdAt"]),
+  blocks: defineTable({
+    blockerId: v.id("users"), blockedUserId: v.id("users"), createdAt: v.number(),
+  }).index("by_blockerId", ["blockerId"])
+    .index("by_blockerId_and_blockedUserId", ["blockerId", "blockedUserId"]),
+  diagnostics: defineTable({
+    userId: v.id("users"),
+    course: v.string(),
+    topic: v.string(),
+    customTopic: v.string(),
+    style: v.string(),
+    confidence: v.number(),
+    energy: v.number(),
+    sleep: v.number(),
+    stress: v.number(),
+    timeAvailable: v.number(),
+    calendar: v.string(),
+    answers: v.record(v.string(), v.number()),
+    scoreBefore: v.optional(v.number()),
+    plan: v.optional(planValidator),
+    savedAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_userId", ["userId"]),
+
+  materials: defineTable({
+    userId: v.id("users"),
+    diagnosticId: v.optional(v.id("diagnostics")),
+    name: v.string(),
+    source: v.union(v.literal("paste"), v.literal("upload"), v.literal("none")),
+    wordCount: v.number(),
+    charCount: v.number(),
+    contentHash: v.string(),
+    // Phase 1 stores metadata only from the client. These fields are ready
+    // for a later explicit upload step, Convex file storage or LLM grounding.
+    text: v.optional(v.string()),
+    storageId: v.optional(v.id("_storage")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_userId_and_contentHash", ["userId", "contentHash"]),
+
+  sessions: defineTable({
+    userId: v.id("users"),
+    circleId: v.optional(v.id("circles")),
+    clientSessionId: v.string(),
+    course: v.string(),
+    topic: v.string(),
+    minutes: v.number(),
+    correct: v.number(),
+    answered: v.number(),
+    score: v.optional(v.number()),
+    energy: v.number(),
+    stress: v.number(),
+    fuzzy: v.string(),
+    reflection: v.string(),
+    completedAt: v.number(),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_userId_and_completedAt", ["userId", "completedAt"])
+    .index("by_userId_and_clientSessionId", ["userId", "clientSessionId"])
+    .index("by_circleId_and_completedAt", ["circleId", "completedAt"]),
+
+  progress: defineTable({
+    userId: v.id("users"),
+    totalSessions: v.number(),
+    totalMinutes: v.number(),
+    totalCorrect: v.number(),
+    totalAnswered: v.number(),
+    lastSessionAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  }).index("by_userId", ["userId"]),
+});
