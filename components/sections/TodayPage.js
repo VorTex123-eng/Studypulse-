@@ -1,11 +1,10 @@
 'use client';
-import { TOPICS } from '../../lib/content.js';
 import { SegmentedControl, ConstraintControls, SCALE_LABELS } from '../controls.js';
 import MaterialField from '../MaterialField.js';
 
 // Today page. Route file: app/today/page.js
 // Visual identity: the daily dashboard. Greeting, reality, pulse and plan first.
-export default function TodayPage({ s, up, topic, greeting, firstName, peerCount, allMembers, pulse, summary, todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages, matStats, materialMsg, setMaterialMsg, handleMaterialFile, startSession }) {
+export default function TodayPage({ s, up, topic, greeting, firstName, peerCount, allMembers, pulse, summary, todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages, matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, startSession }) {
   return (
     <div className="section-page today-page">
     <header className="page-hero today-hero">
@@ -49,8 +48,8 @@ export default function TodayPage({ s, up, topic, greeting, firstName, peerCount
             <div className="pulse-core"><b>{allMembers.length ? `${pulse}%` : '0'}</b><span>{allMembers.length ? 'pulse' : 'members yet'}</span></div>
             {allMembers.slice(0, 5).map((m, i, arr) => {
               const a = (i / Math.max(1, arr.length)) * Math.PI * 2 - Math.PI / 2;
-              return <div key={m.id} className={`orbit-node ${m.demo ? 'demo' : ''}`} style={{ left: `${50 + 36 * Math.cos(a)}%`, top: `${50 + 36 * Math.sin(a)}%` }}>
-                <span className="live" /><b className="orbit-name">{m.name.replace(' (you)', '')}</b>{m.demo && <em className="demo-tag">demo</em>}<small>{m.progress}%</small>
+              return <div key={m.id} className="orbit-node" style={{ left: `${50 + 36 * Math.cos(a)}%`, top: `${50 + 36 * Math.sin(a)}%` }}>
+                <span className="live" /><b className="orbit-name">{m.name.replace(' (you)', '')}</b><small>{m.progress}%</small>
               </div>;
             })}
             {allMembers.length === 0 && <div className="orbit-node empty-node" style={{ left: '50%', top: '12%' }}>Empty<small>invite peers</small></div>}
@@ -95,12 +94,7 @@ export default function TodayPage({ s, up, topic, greeting, firstName, peerCount
             <label htmlFor="today-course">Course</label>
             <input id="today-course" value={s.course} onChange={e => up({ course: e.target.value })} />
             <label htmlFor="today-topic">Topic focus</label>
-            <select id="today-topic" value={s.topic} onChange={e => up({ topic: e.target.value })}>
-              <option value="">Choose a topic…</option>
-              {TOPICS.map(t => <option key={t}>{t}</option>)}
-            </select>
-            <label htmlFor="today-custom-topic">Or your own topic</label>
-            <input id="today-custom-topic" value={s.customTopic} onChange={e => up({ customTopic: e.target.value })} />
+            <input id="today-topic" placeholder="Type your topic" value={s.topic} onChange={e => up({ topic: e.target.value, customTopic: '' })} />
             <label htmlFor="today-style">Explanation style</label>
             <select id="today-style" value={s.style} onChange={e => up({ style: e.target.value })}>
               <option value="worked-example">Worked example</option>
@@ -145,15 +139,15 @@ export default function TodayPage({ s, up, topic, greeting, firstName, peerCount
             )}
             {allMembers.slice(0, 4).map(m => (
               <div className="activity-row" key={m.id}>
-                <div className={`avatar ${m.demo ? 'demo' : ''}`}>{m.name[0]}</div>
-                <div className="grow"><b>{m.name}</b> {m.demo && <span className="pill">demo peer</span>}<div className="small muted"><span className={`dot ${m.online ? '' : 'off'}`} />{m.status} · {m.progress}%</div></div>
+                <div className="avatar">{m.name[0]}</div>
+                <div className="grow"><b>{m.name}</b><div className="small muted"><span className={`dot ${m.online ? '' : 'off'}`} />{m.status} · {m.progress}%</div></div>
               </div>
             ))}
             {messages.slice(-3).map(m => <div className="msg" key={m.id}><b>{m.from}</b> <span className="muted small">{new Date(m.at).toLocaleTimeString()}</span><br />{m.text}</div>)}
           </div>
           <div className="card material-card">
             <h3>Your material</h3>
-            <MaterialField s={s} up={up} matStats={matStats} materialMsg={materialMsg} setMaterialMsg={setMaterialMsg} handleMaterialFile={handleMaterialFile} />
+            <MaterialField s={s} up={up} matStats={matStats} materialMsg={materialMsg} setMaterialMsg={setMaterialMsg} handleMaterialFile={handleMaterialFile} removeMaterial={removeMaterial} />
           </div>
         </div>
         </details>

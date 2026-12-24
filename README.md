@@ -8,7 +8,7 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 
 ## How it works
 
-1. **Diagnostic / Upload materials.** This is important, but it does not block the other pages. After sign-in, open it from the side drawer. Upload notes or past questions, add your course and topic, answer a few quick questions, and say how your energy and time look today. StudyPulse uses that to adapt the plan and show the best next step. With AI consent on, Gemini makes the quick check from that same material.
+1. **Diagnostic / Upload materials.** This is important, but it does not block the other pages. After sign-in, open it from the side drawer. Upload notes or past questions, add your course and topic, make 3 quick questions from your material, and say how your energy and time look today. StudyPulse uses that to adapt the plan and show the best next step. With AI consent on, Gemini makes the quick check from that same material.
 2. **Plan.** Simple rules set the session length and intensity. Low energy means a shorter session. High stress means a gentler one, with time to rest.
 3. **Circle.** Create a room code or join with one. Classmates can check in, share progress and start together.
 4. **Session.** Learn, practise, then write down what still feels fuzzy.
@@ -22,8 +22,8 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 - The bottom pill links directly to Today, Circle, Session, Board and Progress. Diagnostic is a secondary side drawer action and links to `/diagnostic.html`. Sign-in and guest land on Today, and unfinished Diagnostic does not block any section.
 - `components/StudyPulseApp.js` is only the shared shell: state, header, side drawer, bottom pill and floating button. No section screen code lives there.
 - `lib/plan.js` has the plan rules. They are simple and tested.
-- `lib/content.js` has local practice content for sample topics.
-- `api/ai.js` is a server-only Vercel Function. With student consent it sends a bounded material excerpt to Gemini for diagnostic questions, explanations, practice, reflection analysis and board pitfall summaries, grounded only in that material. Without a key or consent, local content is used and labelled AI unavailable. See `BACKEND.md` for the Vercel env setup.
+- No preset course, topic, questions, peers or resources. A new user starts clean.
+- `api/ai.js` is a server-only Vercel Function. With student consent it sends a bounded material excerpt to Gemini for diagnostic questions, explanations, practice, reflection analysis and board pitfall summaries, grounded only in that material. Without material, consent or a key, diagnostic/explain/practice stay empty and labelled AI unavailable. No preset questions. See `BACKEND.md` for the Vercel env setup.
 - `api/circle.js` is a standalone Vercel Function for circle presence, messages and resources. Static HTML still calls `/api/circle` and `/api/ai`.
 - Convex Phase 1 schema and functions live in `convex/`. The separate StudyPulse Convex project exists and the frontend flag points at its dev deployment. Functions still need one deploy push. See `BACKEND.md`.
 - Progress is saved in localStorage. You can export a backup.
@@ -52,7 +52,7 @@ For deployment, publish the contents of `out/` as the static site and keep `api/
 
 - Until the Convex functions are pushed, circles fall back to temporary server-memory sync and the UI says so. Convex code is ready locally, not deployed yet.
 - Sleep, stress and energy are self reported. They only change the plan. This is not medical advice.
-- Local practice covers sample topics. AI output is grounded only in material the student provided and consented to send. If the material is not enough, the app says so and uses local content.
+- AI output is grounded only in material the student provided and consented to send. If the material is not enough, the app says so and stays empty.
 - Scanned PDFs are not supported yet. Paste the text instead.
 
 ## Run it
@@ -82,6 +82,6 @@ AI tools helped with planning, code and review. Eghosa understands the plan rule
 
 ## Notes
 
-The app starts empty. There are no sample users or fake progress. Demo peers only show with `?demo=true`.
+The app starts empty. There are no sample users, demo peers, preset topics, preset questions or fake progress.
 
 Your material text stays on your device for now. Phase 1 diagnostic sync sends metadata and a content hash only, not the text.

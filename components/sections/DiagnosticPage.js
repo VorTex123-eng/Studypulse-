@@ -1,10 +1,9 @@
 'use client';
-import { TOPICS } from '../../lib/content.js';
 import { SegmentedControl, ConstraintControls, SCALE_LABELS } from '../controls.js';
 import MaterialField from '../MaterialField.js';
 
 // Diagnostic page. Route file: app/diagnostic/page.js
-export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions, generateDiagnostic, aiBusy, aiDiagMsg, joinCode, setJoinCode, joinCircle, createCircle, matStats, materialMsg, setMaterialMsg, handleMaterialFile, saveDiagnostic, diagnosticSaveMsg }) {
+export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions, generateDiagnostic, aiBusy, aiDiagMsg, joinCode, setJoinCode, joinCircle, createCircle, matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg }) {
   const savedTime = s.diagnosticSavedAt ? new Date(s.diagnosticSavedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   return (
     <div className="wrap app-wrap">
@@ -20,14 +19,9 @@ export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions,
           <div className="card diagnostic-step diagnostic-step-one"><div className="step-label">Step 1 of 4</div><h3>What are you studying?</h3>
             <div className="diagnostic-fields">
             <div className="diagnostic-field"><label htmlFor="diagnostic-course">Course</label>
-            <input id="diagnostic-course" placeholder="e.g. MTH 101" value={s.course} onChange={e => up({ course: e.target.value })} /></div>
+            <input id="diagnostic-course" placeholder="Type your course" value={s.course} onChange={e => up({ course: e.target.value })} /></div>
             <div className="diagnostic-field"><label htmlFor="diagnostic-topic">Topic focus</label>
-            <select id="diagnostic-topic" value={s.topic} onChange={e => up({ topic: e.target.value })}>
-              <option value="">Choose a topic…</option>
-              {TOPICS.map(t => <option key={t}>{t}</option>)}
-            </select></div>
-            <div className="diagnostic-field"><label htmlFor="diagnostic-custom-topic">Or your own topic</label>
-            <input id="diagnostic-custom-topic" placeholder="Any topic you are revising" value={s.customTopic} onChange={e => up({ customTopic: e.target.value })} /></div>
+            <input id="diagnostic-topic" placeholder="Type your topic" value={s.topic} onChange={e => up({ topic: e.target.value, customTopic: '' })} /></div>
             <div className="diagnostic-field"><label htmlFor="diagnostic-style">Explanation style</label>
             <select id="diagnostic-style" value={s.style} onChange={e => up({ style: e.target.value })}>
               <option value="worked-example">Worked example</option>
@@ -40,10 +34,13 @@ export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions,
             </div>
           </div>
         <div className="card material-card diagnostic-step"><div className="step-label">Step 2 of 4</div><h3>Upload your school materials</h3>
-          <p className="muted">Paste your notes or past questions, or upload a text or PDF file. This is the material StudyPulse will adapt from, so add the real thing if you have it.</p>
-          <MaterialField s={s} up={up} matStats={matStats} materialMsg={materialMsg} setMaterialMsg={setMaterialMsg} handleMaterialFile={handleMaterialFile} />
+          <p className="muted">Paste your notes or past questions, or upload a PDF, DOCX or TXT file. This is the material StudyPulse will adapt from, so add the real thing if you have it.</p>
+          <MaterialField s={s} up={up} matStats={matStats} materialMsg={materialMsg} setMaterialMsg={setMaterialMsg} handleMaterialFile={handleMaterialFile} removeMaterial={removeMaterial} />
         </div>
           <div className="card diagnostic-step diagnostic-step-three"><div className="step-label">Step 3 of 4</div><h3>Quick knowledge check</h3>
+            {!diagQuestions.length && (
+              <div className="empty-mini"><b>No questions yet.</b><span>Add your material in Step 2, turn on AI consent, then tap Make questions from my material. StudyPulse makes 3 questions from your material only.</span></div>
+            )}
             {diagQuestions.map((q, i) => (
               <div key={i}>
                 <p className="small"><b>{i + 1}.</b> {q.q}</p>
@@ -61,7 +58,7 @@ export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions,
               {!s.aiConsent && <span className="muted small">Turn on AI consent in Step 2 first. Material stays on this device until then.</span>}
             </div>
             {aiDiagMsg && <p className="material-msg" role="status">{aiDiagMsg}</p>}
-            <p className="muted small">Diagnostic score: {diagScore}/{diagQuestions.length}</p>
+            {diagQuestions.length > 0 && <p className="muted small">Diagnostic score: {diagScore}/{diagQuestions.length}</p>}
             <SegmentedControl label={`Confidence on ${topic || 'your topic'}`} value={s.confidence} labels={SCALE_LABELS.confidence} onChange={v => up({ confidence: v })} />
           </div>
           <div className="card diagnostic-step diagnostic-step-four"><div className="step-label">Step 4 of 4</div><h3>How today feels</h3>

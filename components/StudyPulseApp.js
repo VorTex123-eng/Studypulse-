@@ -1,12 +1,11 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildPlan, nextDifficulty } from '../lib/plan.js';
-import { DIAGNOSTIC, DEMO_PEERS, DEMO_RESOURCES, explainLocal, questionLocal } from '../lib/content.js';
-import { freshState, demoState, progressSummary, makeRoomCode } from '../lib/state.js';
-import { materialStats, extractPdfText } from '../lib/material.js';
+import { freshState, progressSummary, makeRoomCode } from '../lib/state.js';
+import { materialStats, extractMaterialFile } from '../lib/material.js';
 import { backendEnabled, backendMutation, backendQuery, backendUnavailable, sha256Hex, subscribeBackend } from '../lib/backend.js';
 import NotificationIsland from './NotificationIsland.js';
-import { aiReady, aiBlockedReason, requestAi, localDiagnostic, localExplain, localPractice, localReflection, localPitfalls } from '../lib/ai.js';
+import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } from '../lib/ai.js';
 import { freshIslandNotifications, notificationLabel, readSeenNotificationIds, rememberSeenNotificationIds } from '../lib/notifications.js';
 
 const KEY = 'studypulse-v2';
@@ -25,7 +24,6 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const tab = SECTION_IDS.includes(section) ? section : 'today';
   const [s, setS] = useState(freshState);
   const [loaded, setLoaded] = useState(false);
-  const [demoMode, setDemoMode] = useState(false);
   const [members, setMembers] = useState([]);
   const [messages, setMessages] = useState([]);
   const [serverResources, setServerResources] = useState([]);
@@ -36,7 +34,6 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [timer, setTimer] = useState(null);
   const [sessionActive, setSessionActive] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now());
-  const [demoTick, setDemoTick] = useState(0);
   const [explain, setExplain] = useState('');
   const [explainMode, setExplainMode] = useState('');
   const [questionMode, setQuestionMode] = useState('');
@@ -69,24 +66,21 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const practiceRequestedRef = useRef('');
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search); const demo = params.get('demo') === 'true'; const inviteCode = (params.get('join') || '').toUpperCase().replace(/[^A-Z0-9]/g,''); if (inviteCode) setJoinCode(inviteCode);
-    setDemoMode(demo);
-    if (demo) {
-      const d = demoState();
-      d.plan = buildPlan(d);
-      setS(d);
-    } else {
-      try {
-        const raw = localStorage.getItem(KEY);
-        if (raw) setS({ ...freshState(), ...JSON.parse(raw) });
-      } catch {}
-    }
+    const params = new URLSearchParams(window.location.search); const inviteCode = (params.get('join') || '').toUpperCase().replace(/[^A-Z0-9]/g,''); if (inviteCode) setJoinCode(inviteCode);
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        // Topic is free text now. Fold any old custom topic into it.
+        setS({ ...freshState(), ...saved, topic: saved.customTopic?.trim() || saved.topic || '', customTopic: '' });
+      }
+    } catch {}
     try {
       const savedMember = sessionStorage.getItem(MEMBER_KEY);
       if (savedMember) memberId.current = savedMember;
       else sessionStorage.setItem(MEMBER_KEY, memberId.current);
       const runtime = JSON.parse(localStorage.getItem(RUNTIME_KEY) || 'null');
-      if (runtime && runtime.demo === demo) {
+      if (runtime && !runtime.demo) {
         setTimer(runtime.timer || null);
         setSessionActive(Boolean(runtime.sessionActive));
         setExplain(runtime.explain || '');
@@ -102,28 +96,17 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setRuntimeLoaded(true);
     setLoaded(true);
   }, []);
-  useEffect(() => { if (loaded && !demoMode) localStorage.setItem(KEY, JSON.stringify(s)); }, [s, loaded, demoMode]);
+  useEffect(() => { if (loaded) localStorage.setItem(KEY, JSON.stringify(s)); }, [s, loaded]);
   useEffect(() => {
     if (!loaded) return undefined;
     seenNotificationsRef.current = readSeenNotificationIds(localStorage);
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('islandDemo') !== '1') return undefined;
-    const onDemo = (event) => {
-      const notes = Array.isArray(event.detail) ? event.detail : [event.detail];
-      setIslandQueue(prev => {
-        const ids = new Set(prev.map(n => n.id));
-        return [...prev, ...notes.filter(n => n?.id && !ids.has(n.id))];
-      });
-    };
-    window.addEventListener('studypulse:island-demo', onDemo);
-    return () => window.removeEventListener('studypulse:island-demo', onDemo);
   }, [loaded]);
   const backendSyncedRef = useRef('');
   // Set when Convex is enabled but unreachable or functions are not pushed
   // yet. Circle flows then use the temporary /api/circle sync and say so.
   const backendDownRef = useRef(false);
   useEffect(() => {
-    if (!loaded || demoMode || !s.profile || !backendEnabled()) return;
+    if (!loaded || !s.profile || !backendEnabled()) return;
     const syncKey = `${s.profile.name}|${s.profile.email || ''}|${s.profile.guest}`;
     if (backendSyncedRef.current === syncKey) return;
     backendSyncedRef.current = syncKey;
@@ -142,7 +125,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
             ...prev,
             sessionsList,
             ...(useDiagnostic ? {
-              course: diagnostic.course, topic: diagnostic.topic, customTopic: diagnostic.customTopic,
+              course: diagnostic.course, topic: diagnostic.customTopic?.trim() || diagnostic.topic, customTopic: '',
               style: diagnostic.style, confidence: diagnostic.confidence, energy: diagnostic.energy,
               sleep: diagnostic.sleep, stress: diagnostic.stress, timeAvailable: diagnostic.timeAvailable,
               calendar: diagnostic.calendar, diagAnswers: diagnostic.answers || {},
@@ -157,19 +140,17 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, demoMode, s.profile]);
+  }, [loaded, s.profile]);
   useEffect(() => { document.title = PAGE_TITLES[section] || 'StudyPulse'; }, [section]);
   useEffect(() => {
     const onPageShow = (event) => { if (event.persisted) window.location.reload(); };
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
-  const routeFor = (id) => `/${id}.html${demoMode ? '?demo=true' : ''}`;
-  const landingFor = (hash = '') => `/index.html${demoMode ? '?demo=true' : ''}${hash}`;
+  const routeFor = (id) => `/${id}.html`;
+  const landingFor = (hash = '') => `/index.html${hash}`;
   function persistState(nextState = s) {
-    if (!demoMode) {
-      try { localStorage.setItem(KEY, JSON.stringify(nextState)); } catch {}
-    }
+    try { localStorage.setItem(KEY, JSON.stringify(nextState)); } catch {}
   }
   function goTab(id, nextState = s) {
     persistState(nextState);
@@ -197,17 +178,17 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       if (!s.profile) replacePage(landingFor());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, section, s.profile, demoMode]);
+  }, [loaded, section, s.profile]);
   // Session runtime survives moving between dedicated route files.
   useEffect(() => {
     if (!loaded || !runtimeLoaded) return;
     try {
       localStorage.setItem(RUNTIME_KEY, JSON.stringify({
-        demo: demoMode, timer, sessionActive, explain, explainMode, questionMode,
+        timer, sessionActive, explain, explainMode, questionMode,
         question, picked, difficulty, answered, correctCount,
       }));
     } catch {}
-  }, [loaded, runtimeLoaded, demoMode, timer, sessionActive, explain, explainMode, questionMode, question, picked, difficulty, answered, correctCount]);
+  }, [loaded, runtimeLoaded, timer, sessionActive, explain, explainMode, questionMode, question, picked, difficulty, answered, correctCount]);
   useEffect(() => {
     if (!loaded) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -249,10 +230,10 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     return () => { document.body.style.overflow = prevOverflow; document.removeEventListener('keydown', onKey); clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navOpen]);
-  function resourcesKey() { return `${serverResources.length}-${s.resources.length}-${demoMode}`; }
+  function resourcesKey() { return `${serverResources.length}-${s.resources.length}`; }
   function closeNav() { setNavOpen(false); setTimeout(() => menuBtnRef.current?.focus(), 40); }
   const up = (patch) => setS(prev => ({ ...prev, ...patch }));
-  const topic = s.customTopic.trim() || s.topic;
+  const topic = s.topic.trim();
   const summary = progressSummary(s.sessionsList);
   const scoreAfter = summary.latest?.score ?? null;
 
@@ -268,7 +249,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   async function circleCall(action, extra = {}, codeOverride) {
     const code = codeOverride || s.circleCode;
     if (!code) return null;
-    if (backendEnabled() && !demoMode && !backendDownRef.current) {
+    if (backendEnabled() && !backendDownRef.current) {
       try {
         await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
         if (action === 'join') return await backendMutation('circles:joinCircle', { code });
@@ -304,7 +285,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     } catch { setCircleMsg('Circle could not sync just now. Your page still works. Try again in a moment.'); return null; }
   }
   async function markIslandRead(notification) {
-    if (!notification?.id || notification.demo || demoMode || !backendEnabled() || backendDownRef.current) return;
+    if (!notification?.id || notification.demo || !backendEnabled() || backendDownRef.current) return;
     const code = notification.code || s.circleCode;
     if (!code) return;
     try {
@@ -327,7 +308,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     else startSession(!s.plan);
   }
   async function circleAction(path, args = {}, success = '') {
-    if (!backendEnabled() || demoMode || backendDownRef.current) { setCircleMsg('This needs the live backend. Temporary sync cannot do it yet.'); return null; }
+    if (!backendEnabled() || backendDownRef.current) { setCircleMsg('This needs the live backend. Temporary sync cannot do it yet.'); return null; }
     try {
       await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
       const result = await backendMutation(path, { code: s.circleCode, ...args });
@@ -338,7 +319,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     } catch (error) { setCircleMsg(error?.message || 'Circle action could not sync just now.'); return null; }
   }
   useEffect(() => {
-    if (!s.joined || !s.circleCode || demoMode) return;
+    if (!s.joined || !s.circleCode) return;
     let unsubscribe = null;
     let cancelled = false;
     circleCall('heartbeat');
@@ -398,13 +379,13 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     startPolling();
     return () => { if (pollIv) clearInterval(pollIv); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s.joined, s.circleCode, demoMode]);
+  }, [s.joined, s.circleCode]);
   useEffect(() => {
-    const iv = setInterval(() => { setNowTick(Date.now()); setDemoTick(t => t + 1); }, 1000);
+    const iv = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(iv);
   }, []);
 
-  const diagQuestions = s.aiDiagnostic?.length ? s.aiDiagnostic : DIAGNOSTIC;
+  const diagQuestions = s.aiDiagnostic?.length ? s.aiDiagnostic.slice(0, 3) : [];
   const diagScore = diagQuestions.filter((q, i) => s.diagAnswers[i] === q.answer).length;
   const diagAnswered = Object.keys(s.diagAnswers).length;
 
@@ -462,14 +443,14 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const result = await requestAi('diagnostic', s, { topic });
     setAiBusy('');
     if (result.ok && result.data.questions?.length) {
-      up({ aiDiagnostic: result.data.questions, aiDiagnosticMode: 'AI questions from your material', diagAnswers: {} });
+      up({ aiDiagnostic: result.data.questions.slice(0, 3), aiDiagnosticMode: 'AI questions from your material', diagAnswers: {} });
       setAiDiagMsg('New quick check made from your material. Answer it, then save.');
     } else if (result.ok && result.data.insufficient) {
-      up({ aiDiagnostic: localDiagnostic(), aiDiagnosticMode: 'AI unavailable · local quick check', diagAnswers: {} });
-      setAiDiagMsg(`Your material does not cover enough yet: ${result.data.reason} Local quick check loaded instead.`);
+      up({ aiDiagnostic: null, aiDiagnosticMode: '', diagAnswers: {} });
+      setAiDiagMsg(`Your material does not cover enough yet: ${result.data.reason} Add more material, then try again.`);
     } else {
-      up({ aiDiagnostic: localDiagnostic(), aiDiagnosticMode: 'AI unavailable · local quick check', diagAnswers: {} });
-      setAiDiagMsg('AI unavailable right now. Local quick check loaded instead.');
+      up({ aiDiagnostic: null, aiDiagnosticMode: '', diagAnswers: {} });
+      setAiDiagMsg('AI unavailable right now. No preset questions were loaded. Try again when AI is back.');
     }
   }
   async function analyseReflection() {
@@ -511,11 +492,11 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const words = materialStats(s.materialText).words;
     const summary = `Course: ${s.course.trim() || 'not added yet'}. Topic: ${topic || 'not added yet'}. Material: ${words} word${words === 1 ? '' : 's'}.`;
     let savedWhere = 'on this device';
-    if (backendEnabled() && !demoMode && s.profile) {
+    if (backendEnabled() && s.profile) {
       try {
         await backendMutation('identity:ensureGuest', { name: s.profile.name, email: s.profile.email || undefined, isGuest: Boolean(s.profile.guest) });
         await backendMutation('study:saveDiagnostic', {
-          course: s.course, topic: s.topic, customTopic: s.customTopic, style: s.style,
+          course: s.course, topic, customTopic: '', style: s.style,
           confidence: s.confidence, energy: s.energy, sleep: s.sleep, stress: s.stress,
           timeAvailable: s.timeAvailable, calendar: s.calendar,
           answers: Object.fromEntries(Object.entries(s.diagAnswers).map(([k, value]) => [String(k), Number(value)])),
@@ -536,7 +517,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   }
   async function createCircle() {
     let code = makeRoomCode();
-    if (backendEnabled() && !demoMode && !backendDownRef.current) {
+    if (backendEnabled() && !backendDownRef.current) {
       let created = false;
       for (let attempt = 0; attempt < 4 && !created; attempt++) {
         try {
@@ -569,7 +550,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const code = String(codeInput || joinCode || s.circleCode).toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (code.length !== 6) { setCircleMsg('Room codes are 6 characters. Check the code and try again.'); return; }
     setCircleMsg('');
-    if (backendEnabled() && !demoMode && !backendDownRef.current) {
+    if (backendEnabled() && !backendDownRef.current) {
       try {
         await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
         await backendMutation('circles:joinCircle', { code });
@@ -587,21 +568,22 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setS(nextState);
     goTab('circle', nextState);
   }
-  function startSession(demo = false) {
-    const total = demo ? 60 : (s.plan?.minutes || 25) * 60;
+  function startSession() {
+    if (!s.plan) { goTab('diagnostic'); return; }
+    const total = s.plan.minutes * 60;
     const nextTimer = { endsAt: Date.now() + total * 1000, total, pausedLeft: null };
     const startDifficulty = s.plan?.difficultyStart || 1;
-    const firstQuestion = questionLocal(topic, startDifficulty, []);
+    const firstQuestion = null;
     setTimer(nextTimer);
     setSessionActive(true);
     setAnswered([]); setCorrectCount(0);
     setDifficulty(startDifficulty);
     setQuestion(firstQuestion); setPicked(null);
-    setExplain(''); setExplainMode(''); setQuestionMode('Local practice');
+    setExplain(''); setExplainMode(''); setQuestionMode('');
     explainRequestedRef.current = ''; practiceRequestedRef.current = '';
     try {
       localStorage.setItem(RUNTIME_KEY, JSON.stringify({
-        demo: demoMode, timer: nextTimer, sessionActive: true, explain: '', explainMode: '', questionMode: 'Local practice',
+        timer: nextTimer, sessionActive: true, explain: '', explainMode: '', questionMode: '',
         question: firstQuestion, picked: null, difficulty: startDifficulty, answered: [], correctCount: 0,
       }));
     } catch {}
@@ -610,8 +592,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   async function loadExplain() {
     setExplain('Loading your explanation…'); setExplainMode('Loading');
     if (!aiReady(s)) {
-      setExplain(localExplain(topic, s.style));
-      setExplainMode(s.aiConsent ? 'AI unavailable · local explanation' : 'Local explanation · AI off');
+      setExplain('');
+      setExplainMode(aiBlockedReason(s));
       return;
     }
     const result = await requestAi('explain', s, { topic });
@@ -619,11 +601,11 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       setExplain(result.data.trap ? `${result.data.text} Watch out: ${result.data.trap}` : result.data.text);
       setExplainMode('AI explanation from your material');
     } else if (result.ok && result.data.insufficient) {
-      setExplain(localExplain(topic, s.style));
-      setExplainMode('AI unavailable · local explanation');
+      setExplain('');
+      setExplainMode(`Material not enough yet: ${result.data.reason}`);
     } else {
-      setExplain(localExplain(topic, s.style));
-      setExplainMode('AI unavailable · local explanation');
+      setExplain('');
+      setExplainMode('AI unavailable right now. No preset explanation was loaded.');
     }
   }
   useEffect(() => {
@@ -636,8 +618,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   }, [section, loaded, sessionActive, explain, topic, s.style, timer?.endsAt]);
   async function generatePractice(diff, seen) {
     if (!aiReady(s)) {
-      setQuestion(localPractice(topic, diff, seen));
-      setQuestionMode(s.aiConsent ? 'AI unavailable · local practice' : 'Local practice · AI off');
+      setQuestion(null);
+      setQuestionMode(aiBlockedReason(s));
       setPicked(null);
       return;
     }
@@ -648,15 +630,14 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       setQuestion({ ...result.data.question, d: diff });
       setQuestionMode('AI practice from your material');
     } else {
-      setQuestion(localPractice(topic, diff, seen));
-      setQuestionMode('AI unavailable · local practice');
+      setQuestion(null);
+      setQuestionMode(result.ok && result.data.insufficient ? `Material not enough yet: ${result.data.reason}` : 'AI unavailable right now. No preset question was loaded.');
     }
     setPicked(null);
   }
   function nextQuestion(diff, seen) { generatePractice(diff, seen); }
   useEffect(() => {
     if (section !== 'session' || !loaded || !sessionActive || answered.length || picked != null) return;
-    if (!aiReady(s)) return;
     const key = `${topic}|${timer?.endsAt || ''}`;
     if (practiceRequestedRef.current === key) return;
     practiceRequestedRef.current = key;
@@ -683,7 +664,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     };
     const nextState = { ...s, sessionsList: [...s.sessionsList, record] };
     setS(nextState);
-    if (backendEnabled() && !demoMode) {
+    if (backendEnabled()) {
       backendMutation('study:completeSession', {
         ...(s.joined && s.circleCode ? { code: s.circleCode } : {}),
         clientSessionId: record.id, course: record.course || '', topic: record.topic || '',
@@ -713,7 +694,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setResTitle(''); setBoardMsg('Added to the board.');
   }
   async function markResource(id, kind) {
-    if (!backendEnabled() || demoMode || !id || /^(r-|stuck-|demo-)/.test(String(id))) return;
+    if (!backendEnabled() || !id || /^(r-|stuck-)/.test(String(id))) return;
     try { await backendMutation('board:markResource', { resourceId: id, kind }); }
     catch { setBoardMsg('Mark saved on this device. Backend sync will retry later.'); }
   }
@@ -775,11 +756,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
               <span>Add your course, notes and past questions.</span>
             </a>
           )}
-          {s.profile && <button onClick={() => { setNavOpen(false); startSession(true); }}>Short session (60s)</button>}
           {s.profile && <button onClick={() => { setNavOpen(false); exportBackup(); }}>Export backup</button>}
-          {demoMode
-            ? <a href="/index.html">Exit demo mode</a>
-            : <a href="/index.html?demo=true">Demo mode</a>}
           {s.profile && <button onClick={signOut}>Sign out</button>}
           <button className="danger" onClick={resetAll}>Reset profile &amp; all data</button>
         </div>
@@ -803,24 +780,20 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       )}
     </>;
   }
-  const demoPeers = demoMode ? DEMO_PEERS.map((p, i) => ({
-    ...p, online: true, progress: Math.min(100, p.progress + Math.floor(demoTick / (6 + i * 3))),
-  })) : [];
   const realMembers = members.filter(m => m.id !== memberId.current && m.id !== circleData?.me?.id);
   const allMembers = [
     ...(s.joined && s.profile ? [{ id: circleData?.me?.id || 'me', name: `${s.profile.name} (you)`, topic, progress: myProgress, status: timer ? 'focusing' : 'ready', checkin: s.checkin, online: true, isAdmin: Boolean(circleData?.me?.isAdmin), role: circleData?.me?.isAdmin ? 'owner' : 'member', lastSeenAt: Date.now() }] : []),
     ...realMembers,
-    ...demoPeers,
   ];
   const peerCount = allMembers.length - (s.joined ? 1 : 0);
   const resources = useMemo(() => {
     const seen = new Set(); const out = [];
-    for (const r of [...serverResources, ...s.resources, ...(demoMode ? DEMO_RESOURCES : [])]) {
+    for (const r of [...serverResources, ...s.resources]) {
       const k = `${r.kind}|${String(r.title || '').trim().toLowerCase()}|${r.by || ''}`;
       if (!seen.has(k)) { seen.add(k); out.push(r); }
     }
     return out;
-  }, [serverResources, s.resources, demoMode]);
+  }, [serverResources, s.resources]);
   async function summarisePitfalls() {
     const items = resources.filter(r => ['pitfall', 'stuck', 'note', 'past-question'].includes(r.kind));
     if (!s.aiConsent) {
@@ -860,16 +833,17 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (!file) return;
     setMaterialMsg(`Reading ${file.name}…`);
     try {
-      let text = '';
-      if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
-        text = await extractPdfText(await file.arrayBuffer());
-        if (!text) { setMaterialMsg('I could not read that PDF. Paste the text instead.'); return; }
-      } else {
-        text = await file.text();
-      }
-      up({ materialText: text.slice(0, 60000), materialName: file.name, materialSource: 'upload' });
-      setMaterialMsg(`Saved ${file.name}. ${materialStats(text).words} words.`);
-    } catch { setMaterialMsg('Could not read that file. Paste the text instead.'); }
+      const got = await extractMaterialFile(file);
+      up({ materialText: got.text, materialName: got.name, materialSource: 'upload' });
+      setMaterialMsg(`Saved ${got.name}. ${got.words} words extracted.${got.truncated ? ' Long document, first 60,000 characters kept.' : ''} Check the preview below.`);
+    } catch (err) {
+      // Keep the previous material. A failed upload must not wipe good text.
+      setMaterialMsg(err?.message || 'Could not read that file. Paste the text instead.');
+    }
+  }
+  function removeMaterial() {
+    up({ materialText: '', materialName: '', materialSource: '' });
+    setMaterialMsg('Material removed. Paste or upload again when ready.');
   }
   if (!loaded) return (
     <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
@@ -895,7 +869,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const ctx = {
     s, up, topic, greeting, firstName, peerCount, allMembers, pulse, summary,
     todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages,
-    matStats, materialMsg, setMaterialMsg, handleMaterialFile, saveDiagnostic, diagnosticSaveMsg,
+    matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg,
     diagScore, diagQuestions, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
     msgText, setMsgText, circleCall, circleAction, circleData, copied, setCopied, startSession,
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, difficulty,
@@ -933,10 +907,11 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         : { label: 'Build my plan', sub: 'For the day you actually have', onClick: makePlan }))
     : tab === 'circle' ? (s.plan
       ? { label: 'Start session together', sub: `${s.plan.minutes} min · ${s.plan.intensity}`, onClick: () => startSession(false) }
-      : { label: 'Start 60s session', sub: 'Build a plan for longer', onClick: () => startSession(true) })
+      : { label: 'Diagnostic / Upload materials', sub: 'Build your plan first', onClick: () => navTo('diagnostic') })
     : tab === 'session' ? (sessionActive
       ? { label: 'Finish session', sub: 'Save reflection + progress', onClick: completeSession }
-      : { label: s.plan ? `Start ${s.plan.minutes} min session` : 'Start 60s session', sub: topic || 'Your topic', onClick: () => startSession(!s.plan) })
+      : s.plan ? { label: `Start ${s.plan.minutes} min session`, sub: topic || 'Your topic', onClick: () => startSession() }
+      : { label: 'Diagnostic / Upload materials', sub: 'Build your plan first', onClick: () => navTo('diagnostic') })
     : tab === 'board' ? (stuck.trim()
       ? { label: 'Ask the circle', sub: 'Post what you are stuck on', onClick: askCircle }
       : { label: resTitle.trim() ? 'Add to board' : 'Add a resource', sub: resTitle.trim() ? resKind : 'Past question, note or common mistake', onClick: addResource })
@@ -945,7 +920,6 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     <>
       {renderChrome(primary)}
       <main className={`wrap app-wrap page-shell page-${tab}`} key={tab} data-page={tab}>
-        {demoMode && <div className="demo-banner">Demo mode. <a href="/index.html">Exit demo</a></div>}
         {!s.onboarded && (
           <div className="card" style={{ marginTop: 18, display: 'flex', gap: 14, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <div><b>Add your materials.</b><div className="muted small">Course, topic and notes help StudyPulse build your plan. Find Diagnostic in the side menu.</div></div>

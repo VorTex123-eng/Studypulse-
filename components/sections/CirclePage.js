@@ -50,7 +50,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
               const a = (i / Math.max(1, arr.length)) * Math.PI * 2 - Math.PI / 2;
               return (
                 <div key={m.id} className="circle-orbit-person" style={{ left: `${50 + 39 * Math.cos(a)}%`, top: `${50 + 39 * Math.sin(a)}%` }}>
-                  <span>{m.name[0]}</span><b>{m.name.replace(' (you)', '')}</b>{m.demo && <em className="demo-tag">demo</em>}<small>{m.status || 'ready'} · {m.progress}%</small>
+                  <span>{m.name[0]}</span><b>{m.name.replace(' (you)', '')}</b><small>{m.status || 'ready'} · {m.progress}%</small>
                 </div>
               );
             })}
@@ -78,7 +78,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
             </> : <>
               <h2>No circle yet</h2>
               <p className="muted">Create one and invite classmates, or join with their code.</p>
-              <label htmlFor="circle-name">Circle name optional</label><input id="circle-name" placeholder="PHY 101 Circle" value={s.circleName||''} onChange={e=>up({circleName:e.target.value})} />
+              <label htmlFor="circle-name">Circle name optional</label><input id="circle-name" placeholder="Type a circle name" value={s.circleName||''} onChange={e=>up({circleName:e.target.value})} />
               <label htmlFor="circle-capacity">Capacity</label><input id="circle-capacity" type="number" min="2" max="50" value={s.circleCapacity||12} onChange={e=>up({circleCapacity:Number(e.target.value)})} />
               <button className="btn lime" onClick={createCircle}>Create a circle</button>
               <label htmlFor="circle-room-code">Join with room code</label>
@@ -95,9 +95,9 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
             {allMembers.length === 0 && <div className="empty-card"><p className="muted">Nobody here yet. Create or join a circle.</p></div>}
             {allMembers.map(m => (
               <div className="member" key={m.id}>
-                <div className={`avatar ${m.demo ? 'demo' : ''}`}>{m.name[0]}</div>
+                <div className="avatar">{m.name[0]}</div>
                 <div className="grow">
-                  <b>{m.name}</b> {m.isAdmin && <span className="pill admin-pill">👑 Admin</span>} {m.demo && <span className="pill">demo peer</span>}
+                  <b>{m.name}</b> {m.isAdmin && <span className="pill admin-pill">👑 Admin</span>}
                   <div className="small muted"><span className={`dot ${m.online ? '' : 'off'}`} />{m.status} · {m.topic}{m.lastSeenAt ? ` · last active ${new Date(m.lastSeenAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}` : ''}</div>
                   {m.checkin && <div className="small">“{m.checkin}”</div>}
                   <div className="bar limebar"><i style={{ width: `${m.progress}%` }} /></div>

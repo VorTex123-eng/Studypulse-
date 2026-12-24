@@ -82,7 +82,7 @@ export default function LandingPage({ signin, setSignin, signInLocal, signInGues
           <div className="card"><h3>A plan that fits today</h3><p className="muted">Low energy means a shorter, lighter session. High stress means a gentler one. The plan explains itself, so you can trust it.</p></div>
           <div className="card"><h3>People who notice</h3><p className="muted">Presence, progress and gentle check-ins. It is harder to quietly disappear when your circle started with you.</p></div>
           <div className="card"><h3>Recovery counts</h3><p className="muted">Sleep and stress change the plan. Rest blocks are scheduled, not earned. Burnout watch keeps the load honest.</p></div>
-          <div className="card"><h3>Your own material</h3><p className="muted">In Diagnostic, paste notes or past questions, or upload a text PDF. That is how StudyPulse learns what your lecturer actually set and what you need to fix first.</p></div>
+          <div className="card"><h3>Your own material</h3><p className="muted">In Diagnostic, paste notes or past questions, or upload a PDF, DOCX or TXT file. That is how StudyPulse learns what your lecturer actually set and what you need to fix first.</p></div>
         </div>
         <div className="card dark who-card">
           <div className="kicker" style={{ color: '#a7a7ae' }}>Who it is for</div>
@@ -107,7 +107,6 @@ export default function LandingPage({ signin, setSignin, signInLocal, signInGues
             <h3>Just looking?</h3>
             <p>Start now. Add your name later if you want.</p>
             <button className="btn lime" onClick={signInGuest}>Continue as guest</button>
-            <p className="small" style={{ color: '#bdbdc4' }}><a href="/index.html?demo=true" style={{ color: '#d7fb6e' }}>Demo mode</a></p>
           </div>
         </div>
       </section>

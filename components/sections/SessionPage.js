@@ -3,7 +3,7 @@
 // Visual identity: one quiet focus room, timer first, then three steps.
 export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy }) {
   const finished = allMembers.filter(m => m.progress >= 100).length;
-  const plannedSeconds = s.plan ? s.plan.minutes * 60 : 60;
+  const plannedSeconds = s.plan ? s.plan.minutes * 60 : 0;
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
   const phase = !sessionActive ? 0 : (s.fuzzy || s.reflection) ? 3 : answered.length ? 2 : 1;
   const latest = summary?.latest;
@@ -42,7 +42,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             <div className="session-timer-actions">
               {timer && timer.pausedLeft == null && <button className="btn lime" onClick={() => setTimer({ ...timer, pausedLeft: rem })}>Pause</button>}
               {timer && timer.pausedLeft != null && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
-              {!timer && <button className="btn lime" onClick={() => startSession(!s.plan)}>{s.plan ? `Start ${s.plan.minutes} min session` : 'Start 60s session'}</button>}{!timer && <span className="session-ready-note">{s.plan ? `${s.plan.minutes} min planned. Use the lime button below to begin.` : 'Short 60 second session. Build a plan for longer.'}</span>}
+              {!timer && s.plan && <button className="btn lime" onClick={() => startSession(false)}>{`Start ${s.plan.minutes} min session`}</button>}{!timer && <span className="session-ready-note">{s.plan ? `${s.plan.minutes} min planned. Use the lime button below to begin.` : 'No plan yet. Add your course, topic and material in Diagnostic first.'}</span>}
             </div>
             {s.plan?.recovery && <p className="small session-recovery">After: {s.plan.recovery.minutes} min recovery. {s.plan.recovery.suggestion}</p>}
           </div>
@@ -62,7 +62,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             <div className="step-badge">1</div>
             <div className="kicker">Explain · {s.style}</div>
             <h2>Understand it first</h2>
-            <p className="session-explain">{explain || 'Start a session to load your explanation.'}</p>
+            <p className="session-explain">{explain || 'No explanation yet. Add your material in Diagnostic, turn on AI consent, then start a session.'}</p>
             {explainMode && <span className="pill">{explainMode}</span>}
           </article>
 
@@ -81,7 +81,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
               </>}
               <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
             {questionMode && <span className="pill">{aiBusy === 'practice' ? 'Making next question…' : questionMode}</span>}
-            </> : <p className="muted">Practice loads with the session.</p>}
+            </> : <p className="muted">No practice question yet. Questions are made only from your material.</p>}
           </article>
 
           <article className="card session-step-card reflect-card">

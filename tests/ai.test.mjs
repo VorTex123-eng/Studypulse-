@@ -6,7 +6,7 @@ import aiHandler, {
 } from '../api/ai.js';
 import {
   aiReady, materialExcerpt, requestAi,
-  localDiagnostic, localReflection, localPitfalls,
+  localReflection, localPitfalls,
 } from '../lib/ai.js';
 
 const MATERIAL = 'Integration by parts: choose u so it simplifies when differentiated. '
@@ -170,7 +170,6 @@ test('client: consent gate, excerpt bounds, fallback labelling data', async () =
   assert.equal(result.ok, false);
   assert.equal(sent.consent, true);
   assert.ok(sent.material.length <= 24000);
-  assert.equal(localDiagnostic().length, 3);
   assert.match(localReflection({ reflection: 'Rule saved', fuzzy: 'signs' }, 50).nextFocus, /signs/);
   assert.deepEqual(
     localPitfalls([{ kind: 'pitfall', title: 'Wrong u' }, { kind: 'note', title: 'Skip' }, { kind: 'stuck', title: 'Stuck: signs' }]),

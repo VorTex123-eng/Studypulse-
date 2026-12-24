@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { buildPlan, nextDifficulty, gapClosure } from '../lib/plan.js';
-import { explainLocal, questionLocal } from '../lib/content.js';
 
 const base = { topic: 'Integration by Parts', style: 'worked-example', confidence: 3, energy: 3, sleep: 7, stress: 2, timeAvailable: 60 };
 test('low energy shortens session and adds recovery', () => {
@@ -33,11 +32,6 @@ test('gap closure math', () => {
   assert.equal(gapClosure(35, 100), 100);
   assert.equal(gapClosure(50, 75), 50);
   assert.equal(gapClosure(80, 60), 0);
-});
-test('local content exists for sample topics and styles', () => {
-  assert.match(explainLocal('Integration by Parts', 'analogy'), /partner/);
-  assert.equal(questionLocal('Logarithms', 1).answer, 1);
-  assert.match(explainLocal('Thermodynamics', 'visual'), /Thermodynamics/);
 });
 
 import { freshState, progressSummary, computeStreak, makeRoomCode } from '../lib/state.js';
@@ -71,15 +65,8 @@ test('room codes are 6 unambiguous characters', () => {
   assert.match(code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/);
 });
 
-import { materialStats, extractPdfStrings } from '../lib/material.js';
+import { materialStats } from '../lib/material.js';
 test('material stats count user words honestly', () => {
   assert.deepEqual(materialStats(''), { chars: 0, words: 0, lines: 0 });
   assert.equal(materialStats('past question one\npast question two').words, 6);
-});
-test('pdf string extraction reads text-based papers, ignores junk', () => {
-  const pdf = 'BT (MTH 101 Past Question) Tj [(Integrate) 20 ( x sin x)] TJ ET';
-  const text = extractPdfStrings(pdf);
-  assert.match(text, /MTH 101 Past Question/);
-  assert.match(text, /Integrate x sin x/);
-  assert.equal(extractPdfStrings('no text operators here'), '');
 });
