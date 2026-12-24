@@ -957,3 +957,13 @@ h3{font-size:18px;line-height:1.3}
   .circle-admin-actions .circle-action-primary{grid-column:span 1}
 }
 @media(min-width:700px){.circle-settings-card{grid-column:1/-1}}
+
+/* LLM phase: consent, AI actions and labelled results */
+.ai-consent{display:flex;gap:11px;align-items:flex-start;margin-top:14px;padding:13px 14px;border:1px solid var(--line);border-radius:16px;background:#fbfbfc;cursor:pointer}
+.ai-consent input{width:20px;height:20px;flex:none;margin-top:2px;accent-color:#171719}
+.ai-consent span{font-size:13px;line-height:1.55;color:#3c3c42}
+.ai-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+.ai-result{margin-top:12px;padding:13px 14px;border:1px solid var(--line);border-radius:16px;background:#fbfbfc}
+.ai-result p{margin:8px 0 0;line-height:1.55}
+.pitfalls-card{margin-bottom:16px}
+.pitfalls-card h2{margin:6px 0}

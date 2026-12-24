@@ -1,12 +1,199 @@
 // Standalone Vercel Function for the static HTML export.
-// Gemini explanation endpoint. Key stays server-side. Without a key the
-// client uses deterministic local content and labels it honestly.
+// Server-only Gemini route. GEMINI_API_KEY never reaches the browser.
+// Tasks: diagnostic, explain, practice, reflection, pitfalls.
+// Material text is accepted only with explicit consent from the client.
+// Without a key, on provider failure, or on invalid output, the client
+// uses deterministic local content and labels it "AI unavailable".
+
+const TASKS = ['diagnostic', 'explain', 'practice', 'reflection', 'pitfalls'];
+const STYLES = ['worked-example', 'analogy', 'step-by-step', 'visual'];
+const MAX_MATERIAL = 24000;
+const MAX_TEXT = 1200;
+const TIMEOUT_MS = 12000;
+
+// Best-effort per-instance rate limit. Serverless instances are not
+// shared, so this slows abuse rather than guaranteeing a hard cap.
+const RATE_LIMIT = 20;
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const hits = new Map();
+export function _resetRateLimitForTests() { hits.clear(); }
+function rateLimited(ip, now = Date.now()) {
+  const list = (hits.get(ip) || []).filter(t => now - t < RATE_WINDOW_MS);
+  if (list.length >= RATE_LIMIT) { hits.set(ip, list); return true; }
+  list.push(now);
+  hits.set(ip, list);
+  if (hits.size > 5000) hits.clear();
+  return false;
+}
+
+export const STUDYPULSE_DNA = [
+  'You are the StudyPulse study coach.',
+  'StudyPulse is adaptive learning plus peer accountability: students bring their own course material, study in short realistic sessions with a circle, and follow explain, then practice, then reflect.',
+  'Ground every answer ONLY in the material or text the student provided in this request. Never invent facts, formulas, examples or questions from outside it.',
+  'If the provided material does not contain enough to answer well, return insufficient as true and say plainly what is missing. Do not fill gaps from general knowledge.',
+  'Adapt to the student state given (energy, stress, confidence, time) by keeping the work realistic and short. Never diagnose health or mental-health conditions. Recovery suggestions stay general, like rest, water or a walk.',
+  'Plain, warm, short sentences. No hype. Plain text inside string fields, no markdown headings.',
+  'Return only the JSON shape requested. No extra keys.',
+].join(' ');
+
 function bodyOf(req) {
   if (!req.body) return {};
   if (typeof req.body === 'string') {
-    try { return JSON.parse(req.body); } catch { return {}; }
+    try { return JSON.parse(req.body); } catch { return null; }
   }
   return req.body;
+}
+const str = (v, max) => String(v ?? '').trim().slice(0, max);
+const clampInt = (v, lo, hi, fallback) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+};
+
+export function validateAiRequest(body) {
+  if (!body || typeof body !== 'object') return { error: 'invalid body' };
+  const task = body.task || 'explain';
+  if (!TASKS.includes(task)) return { error: 'unknown task' };
+  if (body.consent !== true) return { error: 'consent required', code: 'consent-required' };
+  const material = str(body.material, MAX_MATERIAL + 1);
+  if (material.length > MAX_MATERIAL) return { error: 'material too large', code: 'too-large' };
+  const needsMaterial = ['diagnostic', 'explain', 'practice'].includes(task);
+  if (needsMaterial && material.length < 80) {
+    return { error: 'material too short to ground AI output', code: 'insufficient-material' };
+  }
+  const resources = Array.isArray(body.resources)
+    ? body.resources.slice(0, 30).map(r => ({
+        kind: str(r?.kind, 30), title: str(r?.title, 300), topic: str(r?.topic, 120),
+      })).filter(r => r.title)
+    : [];
+  if (task === 'pitfalls' && !resources.length) return { error: 'no board items provided', code: 'insufficient-material' };
+  const reflection = str(body.reflection, MAX_TEXT);
+  const fuzzy = str(body.fuzzy, MAX_TEXT);
+  if (task === 'reflection' && !reflection && !fuzzy) return { error: 'nothing to analyse', code: 'insufficient-material' };
+  return {
+    task,
+    course: str(body.course, 120),
+    topic: str(body.topic, 160),
+    style: STYLES.includes(body.style) ? body.style : 'worked-example',
+    difficulty: clampInt(body.difficulty, 1, 3, 1),
+    confidence: clampInt(body.confidence, 1, 5, 3),
+    energy: clampInt(body.energy, 1, 5, 3),
+    stress: clampInt(body.stress, 1, 5, 3),
+    minutes: clampInt(body.minutes, 5, 180, 25),
+    exclude: Array.isArray(body.exclude) ? body.exclude.slice(0, 20).map(q => str(q, 300)) : [],
+    material, resources, reflection, fuzzy,
+    score: body.score == null ? null : clampInt(body.score, 0, 100, null),
+  };
+}
+
+const SHAPES = {
+  diagnostic: '{"insufficient":false,"questions":[{"q":"question","options":["a","b","c","d"],"answer":0,"why":"one line"}]} exactly 3 questions, 4 options each, answer is the index of the correct option',
+  explain: '{"insufficient":false,"text":"explanation under 160 words","trap":"common mistake from the material, one line"}',
+  practice: '{"insufficient":false,"question":{"q":"question","options":["a","b","c","d"],"answer":0,"why":"one line"}} 4 options, answer is the index of the correct option',
+  reflection: '{"insufficient":false,"analysis":"two short sentences on what the reflection shows","nextFocus":"one concrete next focus, under 12 words","encouragement":"one calm line for the circle check-in"}',
+  pitfalls: '{"insufficient":false,"pitfalls":["pitfall one","pitfall two","pitfall three"]} at most 5, each under 18 words, only from the board items given',
+};
+
+export function buildPrompt(input) {
+  const context = [
+    input.course && `Course: ${input.course}`,
+    input.topic && `Topic: ${input.topic}`,
+    `Student state: confidence ${input.confidence}/5, energy ${input.energy}/5, stress ${input.stress}/5, session ${input.minutes} minutes.`,
+  ].filter(Boolean).join('\n');
+  const jobs = {
+    diagnostic: 'Write a 3-question diagnostic quick check from the material only. Questions test understanding, not copying lines. Difficulty rises across the 3.',
+    explain: `Explain the topic from the material only, in a ${input.style} style. One concrete example taken from the material. End with the trap students fall into, only if the material supports it.`,
+    practice: `Write one practice question at difficulty ${input.difficulty} of 3, from the material only.${input.exclude.length ? ` Do not repeat these questions: ${input.exclude.join(' | ')}` : ''}`,
+    reflection: `Analyse this student reflection after a session${input.score != null ? ` where practice score was ${input.score}%` : ''}. Reflection: "${input.reflection}" Still fuzzy: "${input.fuzzy}". Name what is solid, what to fix next, and one calm encouragement they could share with their circle. No medical or mental-health claims.`,
+    pitfalls: `Summarise the common mistakes from these circle board items only. Merge duplicates. Board items:\n${input.resources.map(r => `- [${r.kind}] ${r.title}${r.topic ? ` (${r.topic})` : ''}`).join('\n')}`,
+  };
+  const materialBlock = input.material
+    ? `\n\nSTUDENT MATERIAL (the only source you may use):\n"""\n${input.material}\n"""`
+    : '';
+  return `${context}\n\n${jobs[input.task]}${materialBlock}\n\nReturn JSON exactly in this shape: ${SHAPES[input.task]}. If the material or text is not enough, return {"insufficient":true,"reason":"what is missing, one line"}.`;
+}
+
+function cleanQuestion(q) {
+  if (!q || typeof q.q !== 'string' || !Array.isArray(q.options)) return null;
+  const options = q.options.slice(0, 4).map(o => str(o, 220)).filter(Boolean);
+  if (options.length !== 4 || new Set(options).size !== 4) return null;
+  const answer = Number(q.answer);
+  if (!Number.isInteger(answer) || answer < 0 || answer > 3) return null;
+  return { q: str(q.q, 500), options, answer, why: str(q.why, 400) };
+}
+
+export function validateAiOutput(task, data) {
+  if (!data || typeof data !== 'object') return null;
+  if (data.insufficient === true) {
+    return { insufficient: true, reason: str(data.reason, 240) || 'Your material does not cover this yet.' };
+  }
+  if (task === 'diagnostic') {
+    const questions = (Array.isArray(data.questions) ? data.questions : []).map(cleanQuestion).filter(Boolean);
+    return questions.length >= 2 ? { questions: questions.slice(0, 3) } : null;
+  }
+  if (task === 'explain') {
+    const text = str(data.text, 1600);
+    return text ? { text, trap: str(data.trap, 300) } : null;
+  }
+  if (task === 'practice') {
+    const question = cleanQuestion(data.question);
+    return question ? { question } : null;
+  }
+  if (task === 'reflection') {
+    const analysis = str(data.analysis, 700);
+    return analysis ? {
+      analysis,
+      nextFocus: str(data.nextFocus, 160),
+      encouragement: str(data.encouragement, 240),
+    } : null;
+  }
+  if (task === 'pitfalls') {
+    const pitfalls = (Array.isArray(data.pitfalls) ? data.pitfalls : [])
+      .map(p => str(p, 220)).filter(Boolean).slice(0, 5);
+    return pitfalls.length ? { pitfalls } : null;
+  }
+  return null;
+}
+
+export function modelChain(env = process.env) {
+  const primary = str(env.GEMINI_MODEL, 80);
+  const fallbacks = String(env.GEMINI_FALLBACK_MODELS || '')
+    .split(',').map(m => m.trim()).filter(Boolean);
+  const chain = [primary, ...fallbacks].filter(Boolean);
+  return chain.length ? [...new Set(chain)] : ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+}
+
+async function callGemini(model, key, prompt, fetchImpl) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const r = await fetchImpl(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: STUDYPULSE_DNA }] },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.4,
+            maxOutputTokens: 1200,
+            responseMimeType: 'application/json',
+          },
+        }),
+      },
+    );
+    if (!r.ok) return { ok: false, reason: `Gemini ${r.status}` };
+    const data = await r.json();
+    const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+    if (!text) return { ok: false, reason: 'empty Gemini response' };
+    try { return { ok: true, data: JSON.parse(text) }; }
+    catch { return { ok: false, reason: 'invalid Gemini JSON' }; }
+  } catch (e) {
+    return { ok: false, reason: e?.name === 'AbortError' ? 'Gemini timed out' : 'Gemini unreachable' };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export default async function handler(req, res) {
@@ -14,21 +201,25 @@ export default async function handler(req, res) {
     res.setHeader?.('Allow', 'POST');
     return res.status(405).json({ error: 'method not allowed' });
   }
-  const { topic, style } = bodyOf(req);
+  const ip = String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+  if (rateLimited(ip)) {
+    return res.status(429).json({ mode: 'local-fallback', reason: 'rate limited, try again later' });
+  }
+  const input = validateAiRequest(bodyOf(req));
+  if (input.error) {
+    const status = input.code === 'too-large' ? 413 : 400;
+    return res.status(status).json({ mode: 'local-fallback', reason: input.error, code: input.code || 'invalid' });
+  }
   const key = process.env.GEMINI_API_KEY;
   if (!key) return res.status(200).json({ mode: 'local-fallback', reason: 'GEMINI_API_KEY not configured' });
-  try {
-    const prompt = `Explain "${topic}" to a first-year university student in a ${style || 'worked-example'} style. Under 140 words, one concrete example, end with the common exam trap. Plain text only.`;
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${key}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-    });
-    if (!r.ok) return res.status(200).json({ mode: 'local-fallback', reason: `Gemini ${r.status}` });
-    const data = await r.json();
-    const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '';
-    if (!text) return res.status(200).json({ mode: 'local-fallback', reason: 'empty Gemini response' });
-    return res.status(200).json({ mode: 'gemini', text });
-  } catch (e) {
-    return res.status(200).json({ mode: 'local-fallback', reason: String(e.message || e) });
+  const prompt = buildPrompt(input);
+  let lastReason = 'Gemini unavailable';
+  for (const model of modelChain()) {
+    const result = await callGemini(model, key, prompt, fetch);
+    if (!result.ok) { lastReason = result.reason; continue; }
+    const output = validateAiOutput(input.task, result.data);
+    if (!output) { lastReason = 'Gemini output did not match the expected shape'; continue; }
+    return res.status(200).json({ mode: 'gemini', model, task: input.task, ...output });
   }
+  return res.status(200).json({ mode: 'local-fallback', reason: lastReason });
 }

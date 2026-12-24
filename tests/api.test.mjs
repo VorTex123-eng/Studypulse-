@@ -38,14 +38,15 @@ test('root circle function joins, messages, resources and reads back', async () 
   assert.equal(res.body.code, code);
 });
 
-test('root AI function returns honest local fallback without a key', async () => {
+test('root AI function requires consent and returns honest local fallback', async () => {
   const previous = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   try {
     const res = mockRes();
     await aiHandler({ method: 'POST', url: '/api/ai', body: { topic: 'Limits', style: 'analogy' } }, res);
-    assert.equal(res.statusCode, 200);
+    assert.equal(res.statusCode, 400);
     assert.equal(res.body.mode, 'local-fallback');
+    assert.equal(res.body.code, 'consent-required');
   } finally {
     if (previous) process.env.GEMINI_API_KEY = previous;
   }

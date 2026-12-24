@@ -30,9 +30,9 @@ of exported StudyPulse state. Convex stores only its SHA-256 hash. Every
 backend function verifies the token. Circle reads and writes also require
 membership. Session completion is idempotent by client session id.
 
-Material privacy in Phase 1: diagnostic sync sends material metadata and a
-content hash only. Material text stays on the device until a later explicit
-upload or LLM step is approved.
+Material privacy: diagnostic sync sends material metadata and a content
+hash only. Material text stays on the device unless the student turns on
+AI consent, described in the LLM section below.
 
 ## Remaining step: deploy the functions (secure)
 
@@ -85,3 +85,59 @@ npm run test:convex
 npm run typecheck:convex
 npm run build
 ```
+
+
+## LLM phase: Gemini from student material
+
+`api/ai.js` is a server-only Vercel Function. The browser never sees
+`GEMINI_API_KEY`. Tasks: `diagnostic` (3 quick-check questions),
+`explain`, `practice`, `reflection` analysis and board `pitfalls`
+summary.
+
+Grounding rules, enforced in the StudyPulse DNA system prompt and by
+output validation on the server:
+
+- Answers come only from the material or text in that request.
+- If the material is not enough, the model returns `insufficient` and
+  the app shows local content labelled "AI unavailable" instead of
+  inventing an answer.
+- No medical or mental-health diagnosis. Energy, stress and sleep only
+  shape session length and intensity through the deterministic plan.
+- Provider output must match the expected JSON shape or it is dropped.
+
+Consent and privacy:
+
+- The student must tick "Use AI with my material" in Diagnostic Step 2.
+  Until then, no material text leaves the device.
+- With consent on, the client sends a bounded excerpt (max 24,000
+  characters: start, middle and end) to `/api/ai`, which forwards it to
+  Gemini. Reflection and board summaries send only that reflection or
+  those board titles.
+- The server rejects requests without consent, oversized material and
+  unknown tasks, rate limits per IP (best effort, 20 per 10 minutes per
+  instance) and times out each model attempt after 12 seconds.
+
+Model chain: `GEMINI_MODEL` first, then comma-separated
+`GEMINI_FALLBACK_MODELS`. Defaults are `gemini-2.5-flash` then
+`gemini-2.5-flash-lite`. A failed, timed-out or malformed response
+moves to the next model. If every model fails, or no key is set, the
+API returns `local-fallback` and the UI labels local content
+"AI unavailable".
+
+### Set the key on Vercel (no secret in chat or git)
+
+1. Get a Gemini API key from Google AI Studio.
+2. In Vercel, open the StudyPulse project, Settings, Environment
+   Variables.
+3. Add `GEMINI_API_KEY` with the key value, Production (and Preview if
+   wanted). Do not prefix it with `NEXT_PUBLIC_`. That would ship it to
+   the browser.
+4. Optional: add `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` to change
+   the chain without a code change.
+5. Redeploy, then smoke test: sign in, add material in Diagnostic,
+   tick AI consent, tap "Make questions from my material". Questions
+   labelled "AI questions from your material" mean the chain works.
+   "AI unavailable" means check the env var name and redeploy.
+
+Local development: put `GEMINI_API_KEY=` in `.env.local` (gitignored).
+Never commit a real key. `.env.example` stays blank.

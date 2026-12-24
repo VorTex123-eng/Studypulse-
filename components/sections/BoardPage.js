@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 // Board page. Route file: app/board/page.js
 // Visual identity: a pinned wall of resource cards, not a dashboard grid.
-export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setResKind, resTitle, setResTitle, resources, addResource, askCircle, markResource, boardMsg }) {
+export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setResKind, resTitle, setResTitle, resources, addResource, askCircle, markResource, boardMsg, summarisePitfalls, aiBusy }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const counts = resources.reduce((acc, r) => ({ ...acc, [r.kind]: (acc[r.kind] || 0) + 1 }), {});
@@ -64,6 +64,22 @@ export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setR
             {boardMsg && <p className="board-msg" role="status">{boardMsg}</p>}
           </aside>
           <div className="board-wall" aria-live="polite">
+            <article className="card pitfalls-card">
+              <div className="kicker">Common mistakes</div>
+              <h2>What keeps catching the circle</h2>
+              <p className="muted small">Summarised only from items pinned on this board. {s.aiConsent ? '' : 'AI is off, so this lists your pinned mistakes locally.'}</p>
+              <button type="button" className="btn lime" disabled={aiBusy === 'pitfalls' || resources.length === 0} onClick={summarisePitfalls}>
+                {aiBusy === 'pitfalls' ? 'Summarising…' : 'Summarise common mistakes'}
+              </button>
+              {s.pitfallsSummary && (
+                <div className="ai-result" role="status">
+                  <span className="pill lime">{s.pitfallsSummary.mode}</span>
+                  {s.pitfallsSummary.pitfalls?.length
+                    ? <ul className="why">{s.pitfallsSummary.pitfalls.map((x, i) => <li key={i}>{x}</li>)}</ul>
+                    : <p className="muted small">No common mistakes pinned yet. Add one to the board first.</p>}
+                </div>
+              )}
+            </article>
             {resources.length === 0 && (
               <div className="board-empty"><span className="board-empty-pin" aria-hidden="true" /><h2>Board is empty</h2><p>Add the first one for {topic || 'your topic'}.</p><small>One past question is enough to start the wall.</small></div>
             )}

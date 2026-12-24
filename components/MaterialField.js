@@ -16,6 +16,11 @@ export default function MaterialField({ s, up, matStats, materialMsg, setMateria
           </span>
         </div>
         {materialMsg && <p className="material-msg" role="status">{materialMsg}</p>}
+        <label className="ai-consent">
+          <input type="checkbox" checked={Boolean(s.aiConsent)}
+            onChange={e => up({ aiConsent: e.target.checked })} />
+          <span><b>Use AI with my material.</b> When this is on, StudyPulse sends an excerpt of the material above to Gemini through our server to make questions and explanations from it. When it is off, your material stays on this device and local content is used instead.</span>
+        </label>
       </div>
   );
 }

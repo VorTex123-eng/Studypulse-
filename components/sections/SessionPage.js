@@ -1,7 +1,7 @@
 'use client';
 // Session page. Route file: app/session/page.js
 // Visual identity: one quiet focus room, timer first, then three steps.
-export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession }) {
+export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy }) {
   const finished = allMembers.filter(m => m.progress >= 100).length;
   const plannedSeconds = s.plan ? s.plan.minutes * 60 : 60;
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
@@ -80,6 +80,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
                 <button className="btn" onClick={() => nextQuestion(difficulty, answered)}>Next question (difficulty {difficulty})</button>
               </>}
               <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
+            {questionMode && <span className="pill">{aiBusy === 'practice' ? 'Making next question…' : questionMode}</span>}
             </> : <p className="muted">Practice loads with the session.</p>}
           </article>
 
@@ -92,6 +93,17 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             <label htmlFor="session-reflection">One line you will remember</label>
             <textarea id="session-reflection" rows="2" placeholder="The rule in my own words…" value={s.reflection} onChange={e => up({ reflection: e.target.value })} />
             <p className="muted small">We will use this in your next session.</p>
+            <button type="button" className="btn ghost" disabled={aiBusy === 'reflection' || (!s.reflection.trim() && !s.fuzzy.trim())} onClick={analyseReflection}>
+              {aiBusy === 'reflection' ? 'Reading your reflection…' : 'Analyse my reflection'}
+            </button>
+            {s.reflectionAnalysis && (
+              <div className="ai-result" role="status">
+                <span className="pill lime">{s.reflectionAnalysis.mode}</span>
+                <p>{s.reflectionAnalysis.analysis}</p>
+                {s.reflectionAnalysis.nextFocus && <p>Next focus: <b>{s.reflectionAnalysis.nextFocus}</b></p>}
+                {s.reflectionAnalysis.encouragement && <p className="muted small">{s.reflectionAnalysis.encouragement}</p>}
+              </div>
+            )}
             <p className="muted small">{sessionActive ? 'Finish when you are ready.' : 'Start a session first.'}</p>
           </article>
         </div>

@@ -1,10 +1,10 @@
 'use client';
-import { TOPICS, DIAGNOSTIC } from '../../lib/content.js';
+import { TOPICS } from '../../lib/content.js';
 import { SegmentedControl, ConstraintControls, SCALE_LABELS } from '../controls.js';
 import MaterialField from '../MaterialField.js';
 
 // Diagnostic page. Route file: app/diagnostic/page.js
-export default function DiagnosticPage({ s, up, topic, diagScore, joinCode, setJoinCode, joinCircle, createCircle, matStats, materialMsg, setMaterialMsg, handleMaterialFile, saveDiagnostic, diagnosticSaveMsg }) {
+export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions, generateDiagnostic, aiBusy, aiDiagMsg, joinCode, setJoinCode, joinCircle, createCircle, matStats, materialMsg, setMaterialMsg, handleMaterialFile, saveDiagnostic, diagnosticSaveMsg }) {
   const savedTime = s.diagnosticSavedAt ? new Date(s.diagnosticSavedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   return (
     <div className="wrap app-wrap">
@@ -44,7 +44,7 @@ export default function DiagnosticPage({ s, up, topic, diagScore, joinCode, setJ
           <MaterialField s={s} up={up} matStats={matStats} materialMsg={materialMsg} setMaterialMsg={setMaterialMsg} handleMaterialFile={handleMaterialFile} />
         </div>
           <div className="card diagnostic-step diagnostic-step-three"><div className="step-label">Step 3 of 4</div><h3>Quick knowledge check</h3>
-            {DIAGNOSTIC.map((q, i) => (
+            {diagQuestions.map((q, i) => (
               <div key={i}>
                 <p className="small"><b>{i + 1}.</b> {q.q}</p>
                 <div className="row">{q.options.map((o, j) => (
@@ -53,7 +53,15 @@ export default function DiagnosticPage({ s, up, topic, diagScore, joinCode, setJ
                 ))}</div>
               </div>
             ))}
-            <p className="muted small">Diagnostic score: {diagScore}/{DIAGNOSTIC.length}</p>
+            <div className="ai-actions">
+              <button type="button" className="btn lime" disabled={aiBusy === 'diagnostic'} onClick={generateDiagnostic}>
+                {aiBusy === 'diagnostic' ? 'Making questions…' : 'Make questions from my material'}
+              </button>
+              {s.aiDiagnosticMode && <span className="pill lime">{s.aiDiagnosticMode}</span>}
+              {!s.aiConsent && <span className="muted small">Turn on AI consent in Step 2 first. Material stays on this device until then.</span>}
+            </div>
+            {aiDiagMsg && <p className="material-msg" role="status">{aiDiagMsg}</p>}
+            <p className="muted small">Diagnostic score: {diagScore}/{diagQuestions.length}</p>
             <SegmentedControl label={`Confidence on ${topic || 'your topic'}`} value={s.confidence} labels={SCALE_LABELS.confidence} onChange={v => up({ confidence: v })} />
           </div>
           <div className="card diagnostic-step diagnostic-step-four"><div className="step-label">Step 4 of 4</div><h3>How today feels</h3>
