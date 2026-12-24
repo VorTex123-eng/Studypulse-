@@ -118,8 +118,8 @@ Consent and privacy:
   instance) and times out each model attempt after 12 seconds.
 
 Model chain: `GEMINI_MODEL` first, then comma-separated
-`GEMINI_FALLBACK_MODELS`. Defaults are `gemini-2.5-flash` then
-`gemini-2.5-flash-lite`. A failed, timed-out or malformed response
+`GEMINI_FALLBACK_MODELS`. Defaults are `gemini-3.5-flash-lite` then
+`gemini-3.1-flash-lite`. A failed, timed-out or malformed response
 moves to the next model. If every model fails, or no key is set, the
 API returns `local-fallback` and the UI labels local content
 "AI unavailable".

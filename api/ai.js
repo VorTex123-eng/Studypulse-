@@ -159,7 +159,7 @@ export function modelChain(env = process.env) {
   const fallbacks = String(env.GEMINI_FALLBACK_MODELS || '')
     .split(',').map(m => m.trim()).filter(Boolean);
   const chain = [primary, ...fallbacks].filter(Boolean);
-  return chain.length ? [...new Set(chain)] : ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  return chain.length ? [...new Set(chain)] : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 }
 
 async function callGemini(model, key, prompt, fetchImpl) {

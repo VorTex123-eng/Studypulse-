@@ -146,7 +146,7 @@ test('DNA prompt grounds output and bans diagnosis', () => {
     task: 'reflection', consent: true, reflection: 'LIATE finally clicked', fuzzy: 'signs',
   }));
   assert.match(prompt, /No medical or mental-health claims/);
-  assert.deepEqual(modelChain({}), ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+  assert.deepEqual(modelChain({}), ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
   assert.deepEqual(modelChain({ GEMINI_MODEL: 'a', GEMINI_FALLBACK_MODELS: 'b, a, c' }), ['a', 'b', 'c']);
 });
 
