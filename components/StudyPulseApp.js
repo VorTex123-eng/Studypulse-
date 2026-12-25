@@ -59,6 +59,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [explain, setExplain] = useState('');
   const [explainMode, setExplainMode] = useState('');
   const [explainLoading, setExplainLoading] = useState(false);
+  const [stuckBusy, setStuckBusy] = useState(false);
   const [questionMode, setQuestionMode] = useState('');
   const [aiBusy, setAiBusy] = useState('');
   const [aiDiagMsg, setAiDiagMsg] = useState('');
@@ -695,6 +696,35 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     loadExplain();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section, loaded, s.plan, explain, topic, s.style, s.aiConsent, s.materialText, s.diagnosticSavedAt, focus.weakTopics.join(','), focus.fuzzyPoint]);
+  async function explainStuck() {
+    const stuckQuestion = String(s.stuckInput || '').trim();
+    if (!stuckQuestion) { up({ stuckMsg: 'Type or paste the exact part you are stuck on first.' }); return; }
+    if (!aiReady(s)) {
+      up({ stuckMsg: !s.aiConsent
+        ? 'AI consent is off. Turn it on in Diagnostic, then come back and tap Explain this.'
+        : 'No saved material to explain from yet. Add your material in Diagnostic first.' });
+      return;
+    }
+    setStuckBusy(true);
+    up({ stuckMsg: '' });
+    const result = await requestAi('explain', s, { topic, stuckQuestion });
+    setStuckBusy(false);
+    if (result.ok && result.data.text) {
+      up({
+        stuckAnswer: {
+          forText: stuckQuestion,
+          text: result.data.text,
+          trap: result.data.trap || '',
+          mode: 'AI explanation from your saved material',
+        },
+        stuckMsg: '',
+      });
+    } else if (result.ok && result.data.insufficient) {
+      up({ stuckMsg: `Your saved material does not cover this yet: ${result.data.reason} Add that part to your material in Diagnostic, then try again.` });
+    } else {
+      up({ stuckMsg: 'AI unavailable right now. Your stuck part is saved here. Try Explain this again in a bit.' });
+    }
+  }
   async function generatePractice(diff, seen) {
     if (!aiReady(s)) {
       setQuestion(null);
@@ -964,7 +994,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg,
     diagScore, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, diagnosticClean, diagnosticSaved, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
     msgText, setMsgText, circleCall, circleAction, circleData, copied, setCopied, startSession,
-    timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, difficulty,
+    timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty,
     question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
     stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,
     chartData, chartPts, signin, setSignin, signInLocal, signInGuest, scrollToId,

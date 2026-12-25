@@ -74,6 +74,7 @@ export function validateAiRequest(body) {
       .map(x => str(x, 80)).filter(Boolean),
   )].slice(0, 5);
   const fuzzyPoint = str(body.fuzzyPoint, 300);
+  const stuckQuestion = str(body.stuckQuestion, MAX_TEXT);
   if (task === 'reflection' && !reflection && !fuzzy) return { error: 'nothing to analyse', code: 'insufficient-material' };
   return {
     task,
@@ -86,7 +87,7 @@ export function validateAiRequest(body) {
     stress: clampInt(body.stress, 1, 5, 3),
     minutes: clampInt(body.minutes, 5, 180, 25),
     exclude: Array.isArray(body.exclude) ? body.exclude.slice(0, 20).map(q => str(q, 300)) : [],
-    material, resources, reflection, fuzzy, weakTopics, fuzzyPoint,
+    material, resources, reflection, fuzzy, weakTopics, fuzzyPoint, stuckQuestion,
     score: body.score == null ? null : clampInt(body.score, 0, 100, null),
   };
 }
@@ -114,7 +115,9 @@ export function buildPrompt(input) {
   ].filter(Boolean).join('\n');
   const jobs = {
     diagnostic: 'Write a 10-question diagnostic knowledge check from the material only. Cover different parts of the material. Questions test understanding, not copying lines. Difficulty rises across the 10. Each question needs a short focus naming the part tested, so weak topics can be reported.',
-    explain: `Explain the topic from the material only, in a ${input.style} style. Start with the weak parts and last fuzzy point named above when the material covers them. One concrete example taken from the material. End with the trap students fall into, only if the material supports it.`,
+    explain: input.stuckQuestion
+      ? `The student is reading their material and got stuck on this exact part or question: "${input.stuckQuestion}". Explain that exact stuck part from the material only, in ${input.style} style. Use the weak parts and last fuzzy point named above only as context when they help. One concrete example taken from the material. End with the trap students fall into, only if the material supports it. If the material does not cover the stuck part, return insufficient instead of answering from general knowledge.`
+      : `Explain the topic from the material only, in ${input.style} style. Start with the weak parts and last fuzzy point named above when the material covers them. One concrete example taken from the material. End with the trap students fall into, only if the material supports it.`,
     practice: `Write one practice question at difficulty ${input.difficulty} of 3, from the material only. Test one weak part or the last fuzzy point named above when the material covers it.${input.exclude.length ? ` Do not repeat these questions: ${input.exclude.join(' | ')}` : ''}`,
     reflection: `Analyse this student reflection after a session${input.score != null ? ` where practice score was ${input.score}%` : ''}. Reflection: "${input.reflection}" Still fuzzy: "${input.fuzzy}". Name what is solid, what to fix next, and one calm encouragement they could share with their circle. No medical or mental-health claims.`,
     pitfalls: `Summarise the common mistakes from these circle board items only. Merge duplicates. Board items:\n${input.resources.map(r => `- [${r.kind}] ${r.title}${r.topic ? ` (${r.topic})` : ''}`).join('\n')}`,

@@ -1106,3 +1106,14 @@ h3{font-size:18px;line-height:1.3}
   .today-start-grid .dash-side{order:2}
   .today-start-button{width:100%}
 }
+
+.session-read-note{font-size:15px;line-height:1.65;color:#3c3c42;margin:0 0 16px}
+.stuck-box{border:1px solid #d7e8a8;background:#fbfdf3;border-radius:20px;padding:16px}
+.stuck-box label{display:block;font-family:var(--display);font-weight:850;font-size:16px;margin:0 0 9px;text-transform:none;letter-spacing:normal;color:var(--ink)}
+.stuck-box textarea{width:100%;box-sizing:border-box}
+.stuck-button{margin-top:6px}
+.stuck-state,.stuck-msg{font-size:13px;line-height:1.55;color:#555a64;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.stuck-answer{background:#fff}
+.stuck-for{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.weak-starter{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.weak-starter .session-explain{font-size:14.5px}

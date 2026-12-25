@@ -1,7 +1,7 @@
 'use client';
 // Session page. Route file: app/session/page.js
 // Visual identity: one quiet focus room, timer first, then three steps.
-export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved, focus }) {
+export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved, focus }) {
   const finished = allMembers.filter(m => m.progress >= 100).length;
   const plannedSeconds = s.plan ? s.plan.minutes * 60 : 0;
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
@@ -15,9 +15,9 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
           <div className="session-hero-copy">
             <div className="page-eyebrow">Focus room</div>
             <h1>Session</h1>
-            <p className="page-purpose">Micro-session. Nothing else on this page asks for attention. Learn, practise, reflect, finish.</p>
+            <p className="page-purpose">Read your own material. Ask when stuck. Then practise, reflect, finish.</p>
             <ol className="session-steps" aria-label="Session steps">
-              <li className={phase===1?'on':phase>1?'done':''}><b>1</b><span>Explain</span></li>
+              <li className={phase===1?'on':phase>1?'done':''}><b>1</b><span>Read</span></li>
               <li className={phase===2?'on':phase>2?'done':''}><b>2</b><span>Practice</span></li>
               <li className={phase===3?'on':''}><b>3</b><span>Reflect</span></li>
             </ol>
@@ -71,12 +71,42 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
         <div className="session-layout">
           <article className="card session-step-card explain-card">
             <div className="step-badge">1</div>
-            <div className="kicker">Explain · {s.style}</div>
-            <h2>Understand it first</h2>
-            <p className="session-explain">{explain || (explainLoading ? 'Loading your explanation…' : diagnosticSaved
-              ? (s.aiConsent ? 'Your explanation is being made from your saved material.' : 'Diagnostic saved. Turn on AI consent in Diagnostic to make an explanation from your material.')
-              : 'No explanation yet. Save your diagnostic with material and AI consent first.')}</p>
-            {explainMode && <span className="pill">{explainMode}</span>}
+            <div className="kicker">Read · {s.style}</div>
+            <h2>Read your material now</h2>
+            <p className="session-read-note">Open your book, notes or PDF and read for this session. StudyPulse does not replace your material. It helps when you get stuck, then checks you with practice.</p>
+            <div className="stuck-box">
+              <label htmlFor="session-stuck">Stuck? Type or paste the exact part</label>
+              <textarea
+                id="session-stuck"
+                rows="4"
+                maxLength="1200"
+                placeholder="Paste the line, formula or question you do not understand…"
+                value={s.stuckInput || ''}
+                onChange={e => up({ stuckInput: e.target.value, stuckMsg: '' })}
+              />
+              <p className="muted small">Explain this answers only from your saved material, with your weak parts as context. It will say so if your material does not cover it.</p>
+              {!s.aiConsent && <p className="stuck-state" role="status">AI consent is off. Turn it on in Diagnostic to use Explain this. Your stuck part stays saved here.</p>}
+              {s.aiConsent && !(s.materialText || '').trim() && <p className="stuck-state" role="status">No saved material yet. Add your material in Diagnostic first, then come back here.</p>}
+              <button type="button" className="btn lime stuck-button" disabled={stuckBusy || !(s.stuckInput || '').trim()} onClick={explainStuck}>
+                {stuckBusy ? 'Explaining from your material…' : 'Explain this'}
+              </button>
+              {s.stuckMsg && <p className="stuck-msg" role="status">{s.stuckMsg}</p>}
+              {s.stuckAnswer?.text && (
+                <div className="ai-result stuck-answer" role="status">
+                  <span className="pill lime">{s.stuckAnswer.mode}</span>
+                  {s.stuckAnswer.forText && <p className="stuck-for">For: {s.stuckAnswer.forText}</p>}
+                  <p>{s.stuckAnswer.text}</p>
+                  {s.stuckAnswer.trap && <p>Watch out: {s.stuckAnswer.trap}</p>}
+                </div>
+              )}
+            </div>
+            <div className="weak-starter">
+              <div className="kicker">Weak parts starter</div>
+              <p className="session-explain">{explain || (explainLoading ? 'Loading your weak parts starter…' : diagnosticSaved
+                ? (s.aiConsent ? 'Your weak parts starter is being made from your saved material.' : 'Diagnostic saved. Turn on AI consent in Diagnostic to make a starter from your material.')
+                : 'No starter yet. Save your diagnostic with material and AI consent first.')}</p>
+              {explainMode && <span className="pill">{explainMode}</span>}
+            </div>
           </article>
 
           <article className="card session-step-card practice-card">

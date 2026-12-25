@@ -224,3 +224,31 @@ test('weak topics and last fuzzy point feed session AI only', async () => {
   assert.match(prompt, /Test one weak part or the last fuzzy point/);
   assert.match(prompt, /from the material only/);
 });
+
+test('stuck part explain is bounded and grounded in saved material', async () => {
+  const input = validateAiRequest({
+    task: 'explain', consent: true, topic: 'Atomic Theory', material: MATERIAL,
+    style: 'analogy', weakTopics: ['Atomic radius'], fuzzyPoint: 'why radius falls',
+    stuckQuestion: '  Why does radius fall across a period?  ' + 'x'.repeat(2000),
+  });
+  assert.equal(input.stuckQuestion.length, 1200);
+  const prompt = buildPrompt(input);
+  assert.match(prompt, /got stuck on this exact part or question/);
+  assert.match(prompt, /Why does radius fall across a period/);
+  assert.match(prompt, /from the material only, in analogy style/);
+  assert.match(prompt, /Weak parts from the diagnostic report: Atomic radius/);
+  assert.match(prompt, /return insufficient instead of answering from general knowledge/);
+
+  const state = {
+    aiConsent: true, materialText: MATERIAL, course: 'CHM101', style: 'step-by-step',
+    diagReport: { weakTopics: ['Atomic radius'] }, sessionsList: [{ fuzzy: 'why radius falls' }],
+  };
+  let sent = null;
+  await requestAi('explain', state, { topic: 'Atomic Theory', stuckQuestion: 'Why does radius fall?' },
+    async (url, opts) => { sent = JSON.parse(opts.body); return { json: async () => ({ mode: 'local-fallback' }) }; });
+  assert.equal(sent.stuckQuestion, 'Why does radius fall?');
+  assert.deepEqual(sent.weakTopics, ['Atomic radius']);
+  assert.equal(sent.fuzzyPoint, 'why radius falls');
+  assert.ok(sent.material.includes('Integration by parts'));
+});
+
