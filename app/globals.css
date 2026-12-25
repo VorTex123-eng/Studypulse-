@@ -1247,3 +1247,49 @@ h3{font-size:18px;line-height:1.3}
 @media(prefers-reduced-motion:reduce){
   .session-expanding .session-step-card{will-change:auto}
 }
+
+/* Mobile hero containment: grid and flex children may shrink instead of
+   pushing pills, copy or buttons through the right border. */
+.page-hero,.session-hero-copy,.session-timer-panel,.progress-chart-panel{min-width:0;max-width:100%}
+.session-hero-grid{grid-template-columns:minmax(0,1fr) minmax(0,.82fr)}
+.circle-hero-grid{grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr)}
+.board-hero-grid{grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr)}
+.progress-hero-grid{grid-template-columns:minmax(0,1fr) minmax(0,.92fr)}
+.session-hero-grid>*,.circle-hero-grid>*,.board-hero-grid>*,.progress-hero-grid>*{min-width:0}
+.page-breadcrumb,.page-purpose,.session-meta span{overflow-wrap:anywhere}
+.page-breadcrumb em{min-width:0}
+.session-steps{width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}
+.session-steps li{min-width:0}
+.session-steps li button{min-width:0;gap:7px;padding:7px 10px 7px 7px}
+.session-steps li button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.session-meta span{max-width:100%}
+.session-timer-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px}
+.session-timer-actions .btn{max-width:100%;margin:0;white-space:normal;text-align:center}
+.session-ready-note{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
+.floating-cta{max-width:calc(100vw - 24px)}
+.floating-cta>span{min-width:0}
+.circle-hero-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.circle-hero-stats>div{min-width:0;overflow-wrap:anywhere}
+.diagnostic-steps{grid-template-columns:repeat(4,minmax(0,1fr))}
+.diagnostic-steps li{min-width:0;overflow-wrap:anywhere}
+.board-kind-row button,.board-kind-row span{max-width:100%;overflow-wrap:anywhere}
+.hero-actions .btn{max-width:100%;white-space:normal;text-align:center}
+.reality-strip{grid-template-columns:repeat(4,minmax(0,1fr));max-width:100%}
+.reality-strip>div{min-width:0}
+.progress-bar-wrap small{display:flex;flex-direction:column;align-items:center;line-height:1.15}
+.progress-bar-wrap small em{font-style:normal;font-size:10px;color:#85858e}
+@media(max-width:980px){
+  .session-hero-grid,.circle-hero-grid,.board-hero-grid,.progress-hero-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:620px){
+  .page-hero{padding:24px 18px}
+  .session-steps{gap:6px;margin-top:26px}
+  .session-steps li{font-size:11px}
+  .session-steps li button{gap:5px;padding:6px 7px 6px 6px}
+  .session-steps b{width:24px;height:24px}
+  .session-meta span{padding:6px 9px}
+  .session-timer-panel{padding:22px 16px}
+  .floating-cta{right:12px;max-width:calc(100vw - 24px)}
+  .diagnostic-steps{grid-template-columns:minmax(0,1fr)}
+  .progress-bars{gap:6px;padding-left:0;padding-right:0}
+}

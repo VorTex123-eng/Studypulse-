@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildPlan, nextDifficulty } from '../lib/plan.js';
-import { freshState, progressSummary, makeRoomCode } from '../lib/state.js';
+import { freshState, progressSummary, makeRoomCode, aggregateSessionsByDay } from '../lib/state.js';
 import { materialStats, extractMaterialFile } from '../lib/material.js';
 import { backendEnabled, backendMutation, backendQuery, backendUnavailable, sha256Hex, subscribeBackend } from '../lib/backend.js';
 import NotificationIsland from './NotificationIsland.js';
@@ -953,10 +953,10 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       up({ pitfallsSummary: { pitfalls: localPitfalls(resources), mode: 'AI unavailable · from your board' } });
     }
   }
-  const chartData = s.sessionsList.slice(-7).map(x => ({
-    day: new Date(x.at).toLocaleDateString(undefined, { weekday: 'short' }), energy: x.energy, stress: x.stress,
-  }));
-  const chartPts = (key) => chartData.map((d, i) => `${20 + i * 46},${110 - d[key] * 18}`).join(' ');
+  const dailyProgress = aggregateSessionsByDay(s.sessionsList, 7);
+  const chartData = dailyProgress.filter(d => d.sessions > 0);
+  const chartX = (i) => chartData.length <= 1 ? 160 : 24 + i * (272 / (chartData.length - 1));
+  const chartPts = (key) => chartData.map((d, i) => `${chartX(i)},${110 - d[key] * 18}`).join(' ');
   const pulse = allMembers.length ? Math.round(allMembers.reduce((a, m) => a + m.progress, 0) / allMembers.length) : 0;
   const firstName = (s.profile?.name || 'Student').split(' ')[0];
   const hour = new Date().getHours();
@@ -1003,7 +1003,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty,
     question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
     stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,
-    chartData, chartPts, signin, setSignin, signInLocal, signInGuest, scrollToId,
+    dailyProgress, chartData, chartPts, chartX, signin, setSignin, signInLocal, signInGuest, scrollToId,
   };
 
   // ---------- Landing / sign in (components/sections/LandingPage.js) ----------

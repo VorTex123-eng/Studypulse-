@@ -34,7 +34,7 @@ test('gap closure math', () => {
   assert.equal(gapClosure(80, 60), 0);
 });
 
-import { freshState, progressSummary, computeStreak, makeRoomCode } from '../lib/state.js';
+import { freshState, progressSummary, computeStreak, makeRoomCode, aggregateSessionsByDay } from '../lib/state.js';
 test('fresh state is truly empty: no profile, circle, resources or progress', () => {
   const s = freshState();
   assert.equal(s.profile, null);
@@ -58,6 +58,32 @@ test('progress counts actual completed sessions only', () => {
   assert.equal(p.correct, 5); assert.equal(p.answered, 6);
   assert.equal(p.streak, 2);
   assert.equal(computeStreak([], new Date()), 0);
+});
+test('progress chart aggregates ten same-day sessions into one of seven day bars', () => {
+  const friday = new Date(2026, 11, 25, 12);
+  const sessions = Array.from({ length: 10 }, (_, i) => ({
+    at: new Date(2026, 11, 25, 8 + i).getTime(),
+    minutes: 3, correct: 1, answered: 2, energy: i % 2 ? 5 : 3, stress: i % 2 ? 1 : 3,
+  }));
+  sessions.push(
+    { at: new Date(2026, 11, 24, 10).getTime(), minutes: 20, correct: 4, answered: 5, energy: 4, stress: 2 },
+    { at: new Date(2026, 11, 18, 10).getTime(), minutes: 99, correct: 9, answered: 9, energy: 5, stress: 1 },
+    { at: new Date(2026, 11, 26, 10).getTime(), minutes: 99, correct: 9, answered: 9, energy: 5, stress: 1 },
+  );
+  const days = aggregateSessionsByDay(sessions, 7, friday);
+  assert.equal(days.length, 7);
+  assert.equal(new Set(days.map(d => d.key)).size, 7);
+  assert.equal(new Set(days.map(d => d.day)).size, 7);
+  assert.deepEqual(days.map(d => d.day), ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+  const fridayBar = days.at(-1);
+  assert.equal(fridayBar.sessions, 10);
+  assert.equal(fridayBar.minutes, 30);
+  assert.equal(fridayBar.correct, 10);
+  assert.equal(fridayBar.answered, 20);
+  assert.equal(fridayBar.energy, 4);
+  assert.equal(fridayBar.stress, 2);
+  assert.equal(days.filter(d => d.day === 'Fri').length, 1);
+  assert.equal(days.reduce((a, d) => a + d.minutes, 0), 50);
 });
 test('room codes are 6 unambiguous characters', () => {
   const code = makeRoomCode(() => 0.5);
