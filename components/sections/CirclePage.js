@@ -12,7 +12,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
   const [now, setNow] = useState(Date.now());
   const [showAllActivity, setShowAllActivity] = useState(false);
   const [showAllCheckins, setShowAllCheckins] = useState(false);
-  useEffect(()=>{ if(circleData?.circle) setSettings({name:circle.name||'',course:circle.course||s.course||'',topic:circle.topic||topic||'',sharedTargetMinutes:circle.sharedTargetMinutes||25,capacity:circle.capacity||12,pinnedAnnouncement:circle.pinnedAnnouncement||''}); },[circleData?.circle?.code,circleData?.circle?.name,circleData?.circle?.pinnedAnnouncement]);
+  useEffect(()=>{ if(circleData?.circle) setSettings({name:circle.name||'',course:circle.course||s.course||'',topic:circle.topic||topic||'',sharedTargetMinutes:circle.sharedTargetMinutes||25,capacity:circle.capacity||12,pinnedAnnouncement:circle.pinnedAnnouncement||''}); },[circleData?.circle?.code,circleData?.circle?.name,circleData?.circle?.course,circleData?.circle?.topic,circleData?.circle?.sharedTargetMinutes,circleData?.circle?.capacity,circleData?.circle?.pinnedAnnouncement,s.course,topic]);
   useEffect(()=>{const iv=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(iv);},[]);
   const countdown = circle.startTogetherAt ? Math.max(0, Math.ceil((circle.startTogetherAt-now)/1000)) : 0;
   const confirmAction = (label, fn) => { if (window.confirm(label)) fn(); };
@@ -105,7 +105,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
                   <button className="btn ghost small-btn" onClick={async()=>{await circleCall('message',{text:`${m.name}, keep going. You are close.`,kind:'encourage',targetUserId:m.id});setCircleMsg(`Encouragement sent to ${m.name}.`);}}>Encourage</button>
                   <button className="btn ghost small-btn" onClick={async()=>{await circleCall('message',{text:`${m.name}, still with us? Start when ready.`,kind:'nudge',targetUserId:m.id});setCircleMsg(`Nudge sent to ${m.name}.`);}}>Nudge</button>
                   {isAdmin && <><button className="btn ghost small-btn" onClick={()=>confirmAction(`Make ${m.name} admin?`,()=>circleAction('circles:transferAdmin',{targetUserId:m.id},`${m.name} is now admin.`))}>Make admin</button><button className="btn ghost small-btn" onClick={()=>confirmAction(`Remove ${m.name} from this circle?`,()=>circleAction('circles:removeMember',{targetUserId:m.id},`${m.name} removed.`))}>Remove</button></>}
-                  <button className="btn ghost small-btn" onClick={()=>circleAction('circles:reportMember',{targetUserId:m.id,reason:'Reported from circle member list'},'Report sent.')}>Report</button>
+                  <button className="btn ghost small-btn" onClick={()=>confirmAction(`Report ${m.name} to the circle admin?`,()=>circleAction('circles:reportMember',{targetUserId:m.id,reason:'Reported from circle member list'},'Report sent.'))}>Report</button>
                   <button className="btn ghost small-btn" onClick={()=>confirmAction(`Block ${m.name}? You will not see their circle messages.`,()=>circleAction('circles:blockMember',{targetUserId:m.id,blocked:true},`${m.name} blocked.`))}>Block</button>
                 </div>}
                 </div>

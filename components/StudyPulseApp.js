@@ -57,6 +57,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [nowTick, setNowTick] = useState(Date.now());
   const [explain, setExplain] = useState('');
   const [explainMode, setExplainMode] = useState('');
+  const [explainLoading, setExplainLoading] = useState(false);
   const [questionMode, setQuestionMode] = useState('');
   const [aiBusy, setAiBusy] = useState('');
   const [aiDiagMsg, setAiDiagMsg] = useState('');
@@ -112,15 +113,16 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       if (runtime && !runtime.demo) {
         setTimer(runtime.timer || null);
         setSessionActive(Boolean(runtime.sessionActive));
-        setExplain(runtime.explain || '');
-        setExplainMode(runtime.explainMode || '');
+        const staleLoading = runtime.explain === 'Loading your explanation…' || runtime.explainMode === 'Loading';
+        setExplain(staleLoading ? '' : (runtime.explain || ''));
+        setExplainMode(staleLoading ? '' : (runtime.explainMode || ''));
         setQuestionMode(runtime.questionMode || '');
         setQuestion(runtime.question || null);
         setPicked(runtime.picked ?? null);
         setDifficulty(runtime.difficulty || 1);
         setAnswered(runtime.answered || []);
         setCorrectCount(runtime.correctCount || 0);
-        explainKeyRef.current = runtime.explainKey || '';
+        explainKeyRef.current = staleLoading ? '' : (runtime.explainKey || '');
         practiceKeyRef.current = runtime.practiceKey || '';
       }
     } catch {}
@@ -133,8 +135,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     seenNotificationsRef.current = readSeenNotificationIds(localStorage);
   }, [loaded]);
   const backendSyncedRef = useRef('');
-  // Set when Convex is enabled but unreachable or functions are not pushed
-  // yet. Circle flows then use the temporary /api/circle sync and say so.
+  // Set when Convex is enabled but unreachable or connection is interrupted. Circle flows then use the temporary /api/circle sync and say so.
   const backendDownRef = useRef(false);
   useEffect(() => {
     if (!loaded || !s.profile || !backendEnabled()) return;
@@ -162,6 +163,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
               calendar: diagnostic.calendar, diagAnswers: diagnostic.answers || {},
               scoreBefore: diagnostic.scoreBefore ?? prev.scoreBefore,
               plan: diagnostic.plan || prev.plan, diagnosticSavedAt: diagnostic.savedAt,
+              aiDiagnostic: null, aiDiagnosticMode: '', diagSubmittedAt: null, diagReport: null, intensityChoice: '',
               onboarded: prev.onboarded || Boolean(diagnostic.course && (diagnostic.topic || diagnostic.customTopic)),
             } : {}),
           };
@@ -301,10 +303,10 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           setCircleMsg(error?.message || 'Circle could not sync just now. Your page still works.');
           return null;
         }
-        // Functions not deployed yet or backend unreachable: fall through
+        // Backend unreachable: fall through
         // to the temporary sync below instead of breaking the circle.
         backendDownRef.current = true;
-        setCircleMsg('Live backend is not ready yet, so this circle is using temporary sync.');
+        setCircleMsg('Connection interrupted, using temporary sync.');
       }
     }
     try {
@@ -395,7 +397,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       }, (error) => {
         if (backendUnavailable(error)) {
           backendDownRef.current = true;
-          setCircleMsg('Live backend is not ready yet, so this circle is using temporary sync.');
+          setCircleMsg('Connection interrupted, using temporary sync.');
           startPolling();
         } else {
           setCircleMsg('Circle live sync paused. Your page still works.');
@@ -452,6 +454,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (!name) return;
     const profile = { name, email: signin.email.trim(), guest: false, createdAt: Date.now() };
     // A different person on this device starts empty; same name resumes.
+    if (s.lastProfileName && s.lastProfileName !== name && !window.confirm(`This device has StudyPulse data for ${s.lastProfileName}. Signing in as ${name} will clear that local data. Continue?`)) return;
     const returning = !(s.lastProfileName && s.lastProfileName !== name);
     const nextState = returning ? { ...s, profile, lastProfileName: name } : { ...freshState(), profile, lastProfileName: name };
     setS(nextState);
@@ -461,6 +464,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   }
   function signInGuest() {
     const profile = { name: 'Guest student', email: '', guest: true, createdAt: Date.now() };
+    if (s.lastProfileName && s.lastProfileName !== 'Guest student' && !window.confirm(`This device has StudyPulse data for ${s.lastProfileName}. Continuing as guest will clear that local data. Continue?`)) return;
     const returning = !(s.lastProfileName && s.lastProfileName !== 'Guest student');
     const nextState = returning ? { ...s, profile, lastProfileName: 'Guest student' } : { ...freshState(), profile, lastProfileName: 'Guest student' };
     setS(nextState);
@@ -590,7 +594,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         } catch (error) {
           if (String(error?.message || '').includes('already in use')) { code = makeRoomCode(); continue; }
           if (backendUnavailable(error)) {
-            // Backend not deployed yet: create on temporary sync instead.
+            // Connection interrupted: create on temporary sync instead.
             backendDownRef.current = true;
             created = true;
             break;
@@ -615,7 +619,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         await backendMutation('circles:joinCircle', { code });
       } catch (error) {
         if (backendUnavailable(error)) {
-          // Backend not deployed yet: join on temporary sync instead.
+          // Connection interrupted: join on temporary sync instead.
           backendDownRef.current = true;
         } else {
           setCircleMsg(error?.message || 'Circle code was not found. Check it and try again.');
@@ -628,6 +632,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     goTab('circle', nextState);
   }
   function startSession() {
+    if (sessionActive) { goTab('session'); return; }
     if (!s.plan) { goTab('diagnostic'); return; }
     const total = s.plan.minutes * 60;
     const nextTimer = { endsAt: Date.now() + total * 1000, total, pausedLeft: null };
@@ -658,14 +663,15 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     return `${s.course}|${topic}|${s.style}|${s.diagnosticSavedAt || ''}|${s.materialText.length}|${s.materialText.slice(0, 80)}`;
   }
   async function loadExplain() {
-    setExplain('Loading your explanation…'); setExplainMode('Loading');
+    setExplain(''); setExplainMode(''); setExplainLoading(true);
     if (!aiReady(s)) {
-      setExplain('');
+      setExplainLoading(false);
       setExplainMode(aiBlockedReason(s));
       return;
     }
     explainKeyRef.current = sessionContentKey();
     const result = await requestAi('explain', s, { topic });
+    setExplainLoading(false);
     if (result.ok && result.data.text) {
       setExplain(result.data.trap ? `${result.data.text} Watch out: ${result.data.trap}` : result.data.text);
       setExplainMode('AI explanation from your material');
@@ -729,6 +735,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   }
   function completeSession() {
     if (!sessionActive) { goTab('progress'); return; }
+    const elapsedSeconds = timer ? timer.total - rem : 0;
+    if (elapsedSeconds < 60 && answered.length === 0 && !window.confirm('This session is under 1 minute with no practice questions answered. Finish and save it to Progress anyway?')) return;
     const totalQ = answered.length;
     const score = totalQ ? Math.round((correctCount / totalQ) * 100) : null;
     const record = {
@@ -768,11 +776,38 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     up({ resources: [{ id: 'r-' + Date.now(), ...item, by: s.profile.name }, ...s.resources] });
     setResTitle(''); setBoardMsg('Added to the board.');
   }
-  async function markResource(id, kind) {
-    if (!backendEnabled() || !id || /^(r-|stuck-)/.test(String(id))) return;
-    try { await backendMutation('board:markResource', { resourceId: id, kind }); }
+  async function markResource(resource, kind) {
+    const id = typeof resource === 'object' ? resource?.id : resource;
+    if (!backendEnabled() || !id) return;
+    let serverId = id;
+    if (/^(r-|stuck-)/.test(String(id))) {
+      const match = serverResources.find(r => r.kind === resource.kind
+        && String(r.title || '').trim().toLowerCase() === String(resource.title || '').trim().toLowerCase()
+        && (r.by || '') === (resource.by || ''));
+      if (!match) {
+        const ck = `${resource.kind}|${String(resource.title || '').trim().toLowerCase()}|${resource.by || ''}`;
+        up({ pendingBoardMarks: [...(s.pendingBoardMarks || []), { contentKey: ck, kind }] });
+        setBoardMsg('Mark saved. It will sync when the board item reaches the circle.');
+        return;
+      }
+      serverId = match.id;
+    }
+    try { await backendMutation('board:markResource', { resourceId: serverId, kind }); }
     catch { setBoardMsg('Mark saved on this device. Backend sync will retry later.'); }
   }
+  useEffect(() => {
+    if (!loaded || !backendEnabled() || !(s.pendingBoardMarks || []).length || !serverResources.length) return;
+    const ready = [];
+    const waiting = [];
+    for (const pending of s.pendingBoardMarks) {
+      const match = serverResources.find(r => `${r.kind}|${String(r.title || '').trim().toLowerCase()}|${r.by || ''}` === pending.contentKey);
+      if (match) ready.push({ ...pending, serverId: match.id }); else waiting.push(pending);
+    }
+    if (!ready.length) return;
+    up({ pendingBoardMarks: waiting });
+    ready.forEach(p => backendMutation('board:markResource', { resourceId: p.serverId, kind: p.kind }).catch(() => {}));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, serverResources, s.pendingBoardMarks]);
   function exportBackup() {
     const blob = new Blob([JSON.stringify(s, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'studypulse-backup.json'; a.click();
@@ -927,7 +962,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg,
     diagScore, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, diagnosticClean, diagnosticSaved, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
     msgText, setMsgText, circleCall, circleAction, circleData, copied, setCopied, startSession,
-    timer, setTimer, rem, mmss, myProgress, explain, explainMode, difficulty,
+    timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, difficulty,
     question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
     stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,
     chartData, chartPts, signin, setSignin, signInLocal, signInGuest, scrollToId,

@@ -621,7 +621,7 @@ body{--display:var(--font-manrope),Manrope,-apple-system,BlinkMacSystemFont,"Seg
 .wrap,.top-in{width:min(1180px,100%);margin-left:auto;margin-right:auto}
 .orbit-node{color:var(--ink);background:#fff}
 .orbit-name{color:var(--ink);font-family:var(--display);font-size:11px;line-height:1.15;overflow-wrap:anywhere}
-.circle-orbit-person .today-title{font-size:clamp(34px,5vw,54px);margin:2px 0 10px}
+.today-title{font-size:clamp(34px,5vw,54px);margin:2px 0 10px}
 .today-greeting{font-size:clamp(28px,4vw,44px)}
 .plan-card{border-top:6px solid var(--lime)}
 .plan-start{width:100%;justify-content:center;padding:15px 20px;font-size:15px;margin-top:14px}
@@ -719,7 +719,7 @@ label{color:#5f646e}
   .diagnostic-step-one,.diagnostic-grid .material-card{grid-column:1/-1}
   .diagnostic-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 22px}
   .diagnostic-field-wide{grid-column:1/-1}
-  .diagnostic-step-three,.diagnostic-step-four{min-width:0}
+  .diagnostic-step-three,.diagnostic-step-four{min-width:0;grid-column:1/-1}
   .diagnostic-circle-grid,.signin-grid,.adjust-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
   .diagnostic-circle-grid>.card,.signin-grid>.card,.adjust-grid>.card{min-width:0}
 }

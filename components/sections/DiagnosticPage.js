@@ -138,7 +138,7 @@ export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnswer
         <div className="grid diagnostic-circle-grid">
           <div className="card lime">
             <h3>New circle</h3>
-            <p>Start one for {s.course || 'your course'}, {topic || 'your topic'}. Invite 2 to 4 people.</p>
+            <p>Start one for {s.course || 'your course'}, {topic || 'your topic'}. Invite classmates. The circle holds up to 12 people by default.</p>
             <p className="muted small">{s.plan ? 'Ready when you are.' : 'Save your diagnostic with a course and topic first.'}</p>
             <button className="btn" disabled={!s.plan} onClick={createCircle}>Create my circle</button>
           </div>

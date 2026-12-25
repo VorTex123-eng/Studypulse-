@@ -25,7 +25,7 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 - No preset course, topic, questions, peers or resources. A new user starts clean.
 - `api/ai.js` is a server-only Vercel Function. With student consent it sends a bounded material excerpt to Gemini for diagnostic questions, explanations, practice, reflection analysis and board pitfall summaries, grounded only in that material. Without material, consent or a key, diagnostic/explain/practice stay empty and labelled AI unavailable. No preset questions. See `BACKEND.md` for the Vercel env setup.
 - `api/circle.js` is a standalone Vercel Function for circle presence, messages and resources. Static HTML still calls `/api/circle` and `/api/ai`.
-- Convex Phase 1 schema and functions live in `convex/`. The separate StudyPulse Convex project exists and the frontend flag points at its dev deployment. Functions still need one deploy push. See `BACKEND.md`.
+- Convex schema and functions live in `convex/` and are deployed to the separate StudyPulse Convex project. The frontend flag points at its dev deployment. See `BACKEND.md`.
 - Progress is saved in localStorage. You can export a backup.
 
 The design uses charcoal, off-white, ash and lime. Lime is an accent, not a full background. The bottom pill keeps the main sections near your thumb.
@@ -50,7 +50,7 @@ For deployment, publish the contents of `out/` as the static site and keep `api/
 
 ## Limits
 
-- Until the Convex functions are pushed, circles fall back to temporary server-memory sync and the UI says so. Convex code is ready locally, not deployed yet.
+- Convex is live. If the connection is interrupted, circles fall back to temporary server-memory sync and the UI says so.
 - Sleep, stress and energy are self reported. They only change the plan. This is not medical advice.
 - AI output is grounded only in material the student provided and consented to send. If the material is not enough, the app says so and stays empty.
 - Scanned PDFs are not supported yet. Paste the text instead.

@@ -12,7 +12,8 @@ export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setR
     return (filter === 'all' || r.kind === filter) && hay.includes(query.trim().toLowerCase());
   }), [resources, filter, query]);
   const marks = s.boardMarks || {};
-  const toggleMark = (id, key) => { up({ boardMarks: { ...marks, [id]: { ...(marks[id] || {}), [key]: !marks[id]?.[key] } } }); markResource?.(id, key); };
+  const contentKey = (r) => `${r.kind}|${String(r.title || '').trim().toLowerCase()}|${r.by || ''}`;
+  const toggleMark = (r, key) => { const id = r.id || r.title; const ck = contentKey(r); const current = marks[id] || marks[ck] || {}; up({ boardMarks: { ...marks, [id]: { ...current, [key]: !current[key] }, [ck]: { ...current, [key]: !current[key] } } }); markResource?.(r, key); };
   return (
     <div className="section-page board-page">
       <header className="page-hero board-hero">
@@ -88,15 +89,15 @@ export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setR
             )}
             {visible.map((r, i) => {
               const id = r.id || r.title;
-              const mark = marks[id] || {};
+              const mark = marks[id] || marks[contentKey(r)] || {};
               return (
               <article className={`resource-card kind-${r.kind} ${mark.resolved ? 'resolved' : ''}`} key={id} style={{ '--tilt': `${(i % 3) - 1}deg` }}>
                 <span className="resource-pin" aria-hidden="true" />
                 <div className="resource-card-top"><span className={`pill ${r.kind === 'stuck' ? 'lime' : ''}`}>{kindLabel[r.kind] || r.kind}</span>{r.topic && <span className="pill">{r.topic}</span>}</div>
                 <h2>{r.title}</h2><p>by {r.by || 'Circle member'}</p>
                 <div className="resource-actions">
-                  <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.helpful)} onClick={() => toggleMark(id, 'helpful')}>{mark.helpful ? 'Helpful ✓' : 'Helpful'}</button>
-                  <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.resolved)} onClick={() => toggleMark(id, 'resolved')}>{mark.resolved ? 'Resolved ✓' : 'Mark resolved'}</button>
+                  <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.helpful)} onClick={() => toggleMark(r, 'helpful')}>{mark.helpful ? 'Helpful ✓' : 'Helpful'}</button>
+                  <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.resolved)} onClick={() => toggleMark(r, 'resolved')}>{mark.resolved ? 'Resolved ✓' : 'Mark resolved'}</button>
                 </div>
               </article>);})}
           </div>

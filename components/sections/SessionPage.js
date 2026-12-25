@@ -1,7 +1,7 @@
 'use client';
 // Session page. Route file: app/session/page.js
 // Visual identity: one quiet focus room, timer first, then three steps.
-export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved }) {
+export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved }) {
   const finished = allMembers.filter(m => m.progress >= 100).length;
   const plannedSeconds = s.plan ? s.plan.minutes * 60 : 0;
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
@@ -62,7 +62,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             <div className="step-badge">1</div>
             <div className="kicker">Explain · {s.style}</div>
             <h2>Understand it first</h2>
-            <p className="session-explain">{explain || (diagnosticSaved
+            <p className="session-explain">{explain || (explainLoading ? 'Loading your explanation…' : diagnosticSaved
               ? (s.aiConsent ? 'Your explanation is being made from your saved material.' : 'Diagnostic saved. Turn on AI consent in Diagnostic to make an explanation from your material.')
               : 'No explanation yet. Save your diagnostic with material and AI consent first.')}</p>
             {explainMode && <span className="pill">{explainMode}</span>}

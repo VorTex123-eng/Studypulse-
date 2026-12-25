@@ -158,7 +158,11 @@ test('output validation rejects duplicate options and bad answers', () => {
   const nine = Array.from({ length: 9 }, (_, i) => ({ q: `Q${i}`, options: ['a', 'b', 'c', 'd'], answer: 0, why: 'w', focus: 'F' }));
   assert.equal(validateAiOutput('diagnostic', { questions: nine }), null);
   const noFocus = [...nine, { q: 'Q9', options: ['a', 'b', 'c', 'd'], answer: 0, why: 'w' }];
-  assert.equal(validateAiOutput('diagnostic', { questions: noFocus }), null);
+  assert.equal(validateAiOutput('diagnostic', { questions: noFocus }).questions[9].focus, 'Material check');
+  const twelve = Array.from({ length: 12 }, (_, i) => ({ q: `Q${i}`, options: ['a', 'b', 'c', 'd'], answer: 0, why: 'w', focus: 'F' }));
+  assert.equal(validateAiOutput('diagnostic', { questions: twelve }).questions.length, 10);
+  const dupes = [...twelve.slice(0, 10), twelve[0], twelve[1]];
+  assert.equal(validateAiOutput('diagnostic', { questions: dupes }).questions.length, 10);
 });
 
 test('client: consent gate, excerpt bounds, fallback labelling data', async () => {

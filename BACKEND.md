@@ -1,12 +1,12 @@
 # StudyPulse backend Phase 1
 
-Convex schema and functions are ready locally. The separate StudyPulse
-Convex project `studypulse` exists, dev deployment:
+Convex schema and functions are deployed and live. The separate StudyPulse
+Convex project `studypulse` dev deployment is
 `https://lovely-platypus-943.eu-west-1.convex.cloud` (public URL, not a
-secret). The frontend flag is enabled and points at that URL. Functions
-are not pushed yet: a public query returns "Could not find public
-function", so the app honestly falls back to device state and temporary
-`/api/circle` sync until the deploy step below is done.
+secret). The frontend flag is enabled and points at that URL. Circle,
+board, diagnostic and session sync run on Convex. If the connection is
+interrupted, the app falls back to device state and temporary
+`/api/circle` sync and says so.
 Do not reuse the Studypath Convex deployment.
 
 ## What is built
@@ -34,10 +34,10 @@ Material privacy: diagnostic sync sends material metadata and a content
 hash only. Material text stays on the device unless the student turns on
 AI consent, described in the LLM section below.
 
-## Remaining step: deploy the functions (secure)
+## Redeploying functions after backend changes
 
-This machine has no Convex CLI login and no deploy key, so the push needs
-Eghosa. Never paste a deploy key or password into chat.
+Functions are already deployed. After changing `convex/`, push again from
+Eghosa's laptop. Never paste a deploy key or password into chat.
 
 Option A, CLI login on this machine (simplest):
 
@@ -63,7 +63,7 @@ Option B, deploy key (for CI or Vercel):
 
 After either option, test create/join on two phones or two browser
 profiles: presence, message, board resource, diagnostic save and session
-completion. The temporary-sync message should no longer appear.
+completion.
 
 ## Production later
 
@@ -73,8 +73,8 @@ only, set the Vercel build command to
 `npx convex deploy --cmd-url-env-var-name NEXT_PUBLIC_CONVEX_URL --cmd 'npm run build'`,
 and keep `NEXT_PUBLIC_STUDYPULSE_CONVEX_ENABLED=1`.
 
-If Convex is enabled but unreachable or functions are missing, local state
-still saves, circles use temporary sync, and the UI says so. Real backend
+If Convex is unreachable, local state still saves, circles use temporary
+sync, and the UI says connection interrupted. Real backend
 errors, such as a wrong room code, still show as errors.
 
 ## Tests
@@ -90,7 +90,7 @@ npm run build
 ## LLM phase: Gemini from student material
 
 `api/ai.js` is a server-only Vercel Function. The browser never sees
-`GEMINI_API_KEY`. Tasks: `diagnostic` (3 quick-check questions),
+`GEMINI_API_KEY`. Tasks: `diagnostic` (10-question knowledge check),
 `explain`, `practice`, `reflection` analysis and board `pitfalls`
 summary.
 
@@ -115,7 +115,8 @@ Consent and privacy:
   those board titles.
 - The server rejects requests without consent, oversized material and
   unknown tasks, rate limits per IP (best effort, 20 per 10 minutes per
-  instance) and times out each model attempt after 12 seconds.
+  instance) and times out each model attempt after 15 seconds. The client
+waits up to 40 seconds for the model chain.
 
 Model chain: `GEMINI_MODEL` first, then comma-separated
 `GEMINI_FALLBACK_MODELS`. Defaults are `gemini-3.5-flash-lite` then

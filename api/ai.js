@@ -9,7 +9,8 @@ const TASKS = ['diagnostic', 'explain', 'practice', 'reflection', 'pitfalls'];
 const STYLES = ['worked-example', 'analogy', 'step-by-step', 'visual'];
 const MAX_MATERIAL = 24000;
 const MAX_TEXT = 1200;
-const TIMEOUT_MS = 12000;
+const TIMEOUT_MS = 15000;
+export const MIN_MATERIAL = 120;
 
 // Best-effort per-instance rate limit. Serverless instances are not
 // shared, so this slows abuse rather than guaranteeing a hard cap.
@@ -57,7 +58,7 @@ export function validateAiRequest(body) {
   const material = str(body.material, MAX_MATERIAL + 1);
   if (material.length > MAX_MATERIAL) return { error: 'material too large', code: 'too-large' };
   const needsMaterial = ['diagnostic', 'explain', 'practice'].includes(task);
-  if (needsMaterial && material.length < 80) {
+  if (needsMaterial && material.length < MIN_MATERIAL) {
     return { error: 'material too short to ground AI output', code: 'insufficient-material' };
   }
   const resources = Array.isArray(body.resources)
@@ -128,8 +129,11 @@ export function validateAiOutput(task, data) {
   }
   if (task === 'diagnostic') {
     const questions = (Array.isArray(data.questions) ? data.questions : []).map(cleanQuestion).filter(Boolean);
-    const unique = [...new Map(questions.map(q => [q.q.toLowerCase(), q])).values()];
-    return unique.length === 10 && unique.every(q => q.focus) ? { questions: unique } : null;
+    const unique = [...new Map(questions.map(q => [q.q.trim().toLowerCase(), q])).values()];
+    if (unique.length < 10) return null;
+    // Repair a missing focus from the topic instead of dropping a good set.
+    const repaired = unique.slice(0, 10).map(q => ({ ...q, focus: q.focus || 'Material check' }));
+    return { questions: repaired };
   }
   if (task === 'explain') {
     const text = str(data.text, 1600);

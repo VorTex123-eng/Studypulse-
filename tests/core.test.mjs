@@ -93,5 +93,9 @@ test('plan follows diagnostic recommendation and student override wins', () => {
   const chosen = buildPlan({ ...base, diagnosticScore: 30, recommendedIntensity: 'gentle', intensityChoice: 'deep' });
   assert.equal(chosen.intensity, 'deep');
   assert.ok(chosen.why.some(w => w.includes('You chose deep')));
+  const capped = buildPlan({ ...base, sleep: 4, stress: 5, diagnosticScore: 90, recommendedIntensity: 'deep', intensityChoice: 'deep', timeAvailable: 60 });
+  assert.equal(capped.intensity, 'deep');
+  assert.ok(capped.minutes <= 20);
+  assert.ok(capped.why.some(w => w.includes('Capped at')));
   assert.notEqual(diagnosticSignature({ course: 'CHM101' }), diagnosticSignature({ course: 'MTH101' }));
 });
