@@ -969,3 +969,72 @@ h3{font-size:18px;line-height:1.3}
 .material-preview b{font-family:var(--display);font-size:14px;overflow-wrap:anywhere}
 .material-preview span{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .material-preview p{margin:9px 0 0;font-size:13px;line-height:1.6;color:#3c3c42;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+
+/* ---- Landing lively header + caption below photo (2026-12-25) ---- */
+/* Photo stays fully visible: caption and controls live in a bar under it,
+   never as a card over the students. */
+.slideshow{aspect-ratio:auto;background:var(--white);border:1px solid var(--line);display:flex;flex-direction:column}
+.slide-stage{position:relative;aspect-ratio:4/3;overflow:hidden;background:var(--ink);flex:none}
+.slideshow .slide-stage img{object-position:center 38%}
+.slide-bar{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px 18px 17px;background:var(--white)}
+.slide-caption{position:static;max-width:none;background:transparent;color:var(--ink);border-radius:0;padding:0;min-width:0;animation:captionIn .45s cubic-bezier(.2,.7,.2,1) both}
+.slide-caption span{color:#6f8f2e}
+.slide-caption b{font-size:17px}
+.slide-controls{position:static;background:var(--paper);border:1px solid var(--line);flex:none}
+.slide-controls>button{color:var(--ink)}
+.slide-dots button{background:#cfcfd6}
+@keyframes captionIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(max-width:620px){
+  .slide-stage{aspect-ratio:4/3}
+  .slide-bar{flex-direction:column;align-items:stretch;gap:12px;padding:14px 15px 15px}
+  .slide-caption b{font-size:16px}
+  .slide-controls{align-self:flex-end}
+}
+
+/* Staggered entrance: kicker, headline lines, body, actions */
+.hero-grid>.landing-copy{animation:none}
+.landing-rise{animation:landingRise .65s cubic-bezier(.2,.7,.2,1) both}
+.landing-rise-1{animation-delay:.05s}
+.landing-rise-2{animation-delay:.14s}
+.landing-rise-3{animation-delay:.26s}
+.landing-rise-4{animation-delay:.62s}
+.landing-rise-5{animation-delay:.74s}
+.landing-rise-6{animation-delay:.86s}
+@keyframes landingRise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.landing-hero h1 .landing-line{display:block;width:fit-content;max-width:100%}
+
+/* Lime bar draws in under the last line, then a quiet shimmer + pulse */
+.landing-hero h1 .hl{background:none;padding:0 3px 3px;position:relative;isolation:isolate}
+.landing-hero h1 .hl::after{
+  content:"";position:absolute;left:-2px;right:-4px;bottom:.03em;height:.26em;z-index:-1;
+  background:linear-gradient(100deg,var(--lime) 0%,var(--lime) 42%,#efffb8 50%,var(--lime) 58%,var(--lime) 100%);
+  background-size:220% 100%;background-position:110% 0;
+  transform-origin:left center;
+  animation:hlDraw .75s .58s cubic-bezier(.2,.7,.2,1) both,hlShimmer 5.5s 2.4s ease-in-out infinite;
+}
+.landing-hero h1 .hl::before{
+  content:"";position:absolute;left:-2px;right:-4px;bottom:.03em;height:.26em;z-index:-1;
+  background:var(--lime);transform-origin:left center;opacity:0;
+  animation:hlPulse 5.5s 2.4s ease-in-out infinite;
+}
+@keyframes hlDraw{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes hlShimmer{0%,55%,100%{background-position:110% 0}78%{background-position:-10% 0}}
+@keyframes hlPulse{0%,55%,100%{opacity:0;transform:scaleY(1)}68%{opacity:.55;transform:scaleY(1.22)}82%{opacity:0;transform:scaleY(1)}}
+
+/* Header life: Pulse pill heartbeat, welcome fade, menu press. Solid paper, no glass. */
+.logo i{display:inline-block;transform-origin:center;animation:logoPulse 5.5s ease-in-out infinite}
+@keyframes logoPulse{0%,72%,100%{transform:scale(1)}80%{transform:scale(1.045)}88%{transform:scale(1)}94%{transform:scale(1.025)}}
+.top-context{animation:topContextIn .6s .18s cubic-bezier(.2,.7,.2,1) both}
+@keyframes topContextIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.menu-btn:active{transform:scale(.93) rotate(-4deg)}
+
+@media(prefers-reduced-motion:reduce){
+  .landing-rise,.slide-caption,.top-context,.logo i{animation:none!important;opacity:1;transform:none}
+  .landing-hero h1 .hl::after{animation:none!important;transform:scaleX(1);background:var(--lime)}
+  .landing-hero h1 .hl::before{animation:none!important;opacity:0}
+  .menu-btn:active{transform:none}
+}
+.slide-bar{flex-direction:column;align-items:stretch;gap:10px}
+.slide-controls{align-self:flex-end;padding:4px 6px}
+.slide-dots button{background:radial-gradient(circle,#b9b9c1 0 4px,transparent 5px)}
+.slide-dots button.on{background:radial-gradient(ellipse at 50% 50%,var(--lime) 0 9px,transparent 10px)}

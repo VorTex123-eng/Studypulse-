@@ -23,24 +23,28 @@ function LandingSlideshow() {
     <div className="slideshow" role="region" aria-roledescription="carousel" aria-label="Students studying together"
       onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
-      {SLIDES.map((s, i) => (
-        <img key={s.src} src={s.src} alt={i === slide ? s.alt : ''} aria-hidden={i !== slide}
-          className={i === slide ? 'on' : ''} loading={i === 0 ? 'eager' : 'lazy'} />
-      ))}
-      <div className="slide-caption" aria-live="polite">
-        <span>{SLIDES[slide].tag}</span>
-        <b>{SLIDES[slide].caption}</b>
+      <div className="slide-stage">
+        {SLIDES.map((s, i) => (
+          <img key={s.src} src={s.src} alt={i === slide ? s.alt : ''} aria-hidden={i !== slide}
+            className={i === slide ? 'on' : ''} loading={i === 0 ? 'eager' : 'lazy'} />
+        ))}
       </div>
-      <div className="slide-controls">
-        <button type="button" aria-label="Previous photo" onClick={() => go(slide - 1)}>←</button>
-        <div className="slide-dots">
-          {SLIDES.map((s, i) => (
-            <button key={s.src} type="button" className={i === slide ? 'on' : ''}
-              aria-label={`Show photo ${i + 1}: ${s.tag}`} aria-current={i === slide || undefined}
-              onClick={() => go(i)} />
-          ))}
+      <div className="slide-bar">
+        <div className="slide-caption" aria-live="polite" key={slide}>
+          <span>{SLIDES[slide].tag}</span>
+          <b>{SLIDES[slide].caption}</b>
         </div>
-        <button type="button" aria-label="Next photo" onClick={() => go(slide + 1)}>→</button>
+        <div className="slide-controls">
+          <button type="button" aria-label="Previous photo" onClick={() => go(slide - 1)}>←</button>
+          <div className="slide-dots">
+            {SLIDES.map((s, i) => (
+              <button key={s.src} type="button" className={i === slide ? 'on' : ''}
+                aria-label={`Show photo ${i + 1}: ${s.tag}`} aria-current={i === slide || undefined}
+                onClick={() => go(i)} />
+            ))}
+          </div>
+          <button type="button" aria-label="Next photo" onClick={() => go(slide + 1)}>→</button>
+        </div>
       </div>
     </div>
   );
@@ -51,16 +55,16 @@ export default function LandingPage({ signin, setSignin, signInLocal, signInGues
     <div className="wrap landing-wrap">
       <div className="hero landing-hero" id="welcome">
         <div className="hero-grid">
-          <div>
-            <div className="kicker">Welcome to StudyPulse</div>
-            <h1>Study alone is easy to quit.<br /><span className="hl">Finish in a circle.</span></h1>
-            <p className="lede">Most students do not fail because notes are missing. They fail because studying alone is lonely, plans ignore tired days, and nobody notices when they stop.</p>
-            <p className="lede">StudyPulse fixes that. A small circle of classmates, and one session you can actually finish. The Diagnostic is where you upload your school materials, so your plan is built from your real course, topic, energy and time.</p>
-            <div className="hero-actions">
+          <div className="landing-copy">
+            <div className="kicker landing-rise landing-rise-1">Welcome to StudyPulse</div>
+            <h1><span className="landing-line landing-rise landing-rise-2">Study alone is easy to quit.</span><span className="hl landing-line landing-rise landing-rise-3">Finish in a circle.</span></h1>
+            <p className="lede landing-rise landing-rise-4">Most students do not fail because notes are missing. They fail because studying alone is lonely, plans ignore tired days, and nobody notices when they stop.</p>
+            <p className="lede landing-rise landing-rise-5">StudyPulse fixes that. A small circle of classmates, and one session you can actually finish. The Diagnostic is where you upload your school materials, so your plan is built from your real course, topic, energy and time.</p>
+            <div className="hero-actions landing-rise landing-rise-6">
               <button className="btn lime hero-btn" onClick={() => scrollToId('signin')}>Start free</button>
               <button className="btn ghost hero-btn" onClick={signInGuest}>Continue as guest</button>
             </div>
-            <p className="muted small">No account needed to look around. Your name stays on this device.</p>
+            <p className="muted small landing-rise landing-rise-6">No account needed to look around. Your name stays on this device.</p>
           </div>
           <LandingSlideshow />
         </div>
