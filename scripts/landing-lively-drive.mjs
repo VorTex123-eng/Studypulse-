@@ -19,7 +19,7 @@ try {
     await page.goto(`http://localhost:${port}/index.html`, { waitUntil: 'networkidle' });
     await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
     await page.reload({ waitUntil: 'networkidle' });
-    await wait(1800); // let entrance + underline draw finish
+    await wait(3400); // let entrance + underline draw finish
     const g = await page.evaluate(() => {
       const r = s => { const b = document.querySelector(s)?.getBoundingClientRect(); return b && { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height }; };
       const hl = document.querySelector('.landing-hero h1 .hl');

@@ -991,45 +991,52 @@ h3{font-size:18px;line-height:1.3}
   .slide-controls{align-self:flex-end}
 }
 
-/* Staggered entrance: kicker, headline lines, body, actions */
+/* Staggered entrance. Delays start AFTER the 450ms boot screen lifts,
+   otherwise the whole sequence plays hidden behind it (user saw nothing). */
 .hero-grid>.landing-copy{animation:none}
-.landing-rise{animation:landingRise .65s cubic-bezier(.2,.7,.2,1) both}
-.landing-rise-1{animation-delay:.05s}
-.landing-rise-2{animation-delay:.14s}
-.landing-rise-3{animation-delay:.26s}
-.landing-rise-4{animation-delay:.62s}
-.landing-rise-5{animation-delay:.74s}
-.landing-rise-6{animation-delay:.86s}
-@keyframes landingRise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.landing-rise{animation:landingRise .85s cubic-bezier(.16,.84,.24,1) both}
+.landing-rise-1{animation-delay:.55s}
+.landing-rise-2{animation-delay:.78s}
+.landing-rise-3{animation-delay:1.02s}
+.landing-rise-4{animation-delay:1.95s}
+.landing-rise-5{animation-delay:2.12s}
+.landing-rise-6{animation-delay:2.3s}
+@keyframes landingRise{from{opacity:0;transform:translateY(30px)}to{opacity:1;transform:none}}
 .landing-hero h1 .landing-line{display:block;width:fit-content;max-width:100%}
 
-/* Lime bar draws in under the last line, then a quiet shimmer + pulse */
-.landing-hero h1 .hl{background:none;padding:0 3px 3px;position:relative;isolation:isolate}
+/* Lime bar draws in slowly under the last line, thick enough to notice,
+   then shimmer + pulse. A lime dot lands at the end and keeps beating. */
+.landing-hero h1 .hl{background:none;padding:0 3px 4px;position:relative;isolation:isolate}
 .landing-hero h1 .hl::after{
-  content:"";position:absolute;left:-2px;right:-4px;bottom:.03em;height:.26em;z-index:-1;
+  content:"";position:absolute;left:-2px;right:-4px;bottom:.02em;height:.34em;z-index:-1;border-radius:3px;
   background:linear-gradient(100deg,var(--lime) 0%,var(--lime) 42%,#efffb8 50%,var(--lime) 58%,var(--lime) 100%);
   background-size:220% 100%;background-position:110% 0;
   transform-origin:left center;
-  animation:hlDraw .75s .58s cubic-bezier(.2,.7,.2,1) both,hlShimmer 5.5s 2.4s ease-in-out infinite;
+  animation:hlDraw 1.3s 1.45s cubic-bezier(.16,.84,.24,1) both,hlShimmer 4.5s 3.4s ease-in-out infinite;
 }
 .landing-hero h1 .hl::before{
-  content:"";position:absolute;left:-2px;right:-4px;bottom:.03em;height:.26em;z-index:-1;
+  content:"";position:absolute;left:-2px;right:-4px;bottom:.02em;height:.34em;z-index:-1;border-radius:3px;
   background:var(--lime);transform-origin:left center;opacity:0;
-  animation:hlPulse 5.5s 2.4s ease-in-out infinite;
+  animation:hlPulse 4.5s 3.4s ease-in-out infinite;
 }
 @keyframes hlDraw{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes hlShimmer{0%,55%,100%{background-position:110% 0}78%{background-position:-10% 0}}
-@keyframes hlPulse{0%,55%,100%{opacity:0;transform:scaleY(1)}68%{opacity:.55;transform:scaleY(1.22)}82%{opacity:0;transform:scaleY(1)}}
+@keyframes hlPulse{0%,55%,100%{opacity:0;transform:scaleY(1)}68%{opacity:.6;transform:scaleY(1.3)}82%{opacity:0;transform:scaleY(1)}}
+.hl-dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--ink);margin-right:9px;vertical-align:1px;
+  box-shadow:0 0 0 0 rgba(215,251,110,.95);opacity:0;
+  animation:hlDotIn .45s .6s cubic-bezier(.2,1.6,.4,1) both,hlDotPulse 2.2s 1.2s ease-out infinite}
+@keyframes hlDotIn{from{opacity:0;transform:scale(0)}to{opacity:1;transform:scale(1)}}
+@keyframes hlDotPulse{0%{box-shadow:0 0 0 0 rgba(215,251,110,.95)}70%,100%{box-shadow:0 0 0 14px rgba(215,251,110,0)}}
 
-/* Header life: Pulse pill heartbeat, welcome fade, menu press. Solid paper, no glass. */
-.logo i{display:inline-block;transform-origin:center;animation:logoPulse 5.5s ease-in-out infinite}
-@keyframes logoPulse{0%,72%,100%{transform:scale(1)}80%{transform:scale(1.045)}88%{transform:scale(1)}94%{transform:scale(1.025)}}
-.top-context{animation:topContextIn .6s .18s cubic-bezier(.2,.7,.2,1) both}
-@keyframes topContextIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+/* Header life: Pulse pill heartbeat you can actually see, welcome fade, menu press. */
+.logo i{display:inline-block;transform-origin:center;animation:logoPulse 3.2s ease-in-out infinite}
+@keyframes logoPulse{0%,58%,100%{transform:scale(1)}66%{transform:scale(1.12)}76%{transform:scale(1)}84%{transform:scale(1.06)}92%{transform:scale(1)}}
+.top-context{animation:topContextIn .7s .6s cubic-bezier(.2,.7,.2,1) both}
+@keyframes topContextIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .menu-btn:active{transform:scale(.93) rotate(-4deg)}
 
 @media(prefers-reduced-motion:reduce){
-  .landing-rise,.slide-caption,.top-context,.logo i{animation:none!important;opacity:1;transform:none}
+  .landing-rise,.slide-caption,.top-context,.logo i,.hl-dot{animation:none!important;opacity:1;transform:none}
   .landing-hero h1 .hl::after{animation:none!important;transform:scaleX(1);background:var(--lime)}
   .landing-hero h1 .hl::before{animation:none!important;opacity:0}
   .menu-btn:active{transform:none}

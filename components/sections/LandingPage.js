@@ -56,7 +56,7 @@ export default function LandingPage({ signin, setSignin, signInLocal, signInGues
       <div className="hero landing-hero" id="welcome">
         <div className="hero-grid">
           <div className="landing-copy">
-            <div className="kicker landing-rise landing-rise-1">Welcome to StudyPulse</div>
+            <div className="kicker landing-rise landing-rise-1"><span className="hl-dot" aria-hidden="true" />Welcome to StudyPulse</div>
             <h1><span className="landing-line landing-rise landing-rise-2">Study alone is easy to quit.</span><span className="hl landing-line landing-rise landing-rise-3">Finish in a circle.</span></h1>
             <p className="lede landing-rise landing-rise-4">Most students do not fail because notes are missing. They fail because studying alone is lonely, plans ignore tired days, and nobody notices when they stop.</p>
             <p className="lede landing-rise landing-rise-5">StudyPulse fixes that. A small circle of classmates, and one session you can actually finish. The Diagnostic is where you upload your school materials, so your plan is built from your real course, topic, energy and time.</p>
