@@ -6,6 +6,7 @@ import { materialStats, extractMaterialFile } from '../lib/material.js';
 import { backendEnabled, backendMutation, backendQuery, backendUnavailable, sha256Hex, subscribeBackend } from '../lib/backend.js';
 import NotificationIsland from './NotificationIsland.js';
 import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } from '../lib/ai.js';
+import { buildDiagnosticReport, diagnosticSignature } from '../lib/diagnostic.js';
 import { freshIslandNotifications, notificationLabel, readSeenNotificationIds, rememberSeenNotificationIds } from '../lib/notifications.js';
 
 const KEY = 'studypulse-v2';
@@ -84,6 +85,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const intentionalNavRef = useRef('');
   const explainRequestedRef = useRef('');
   const practiceRequestedRef = useRef('');
+  const explainKeyRef = useRef('');
+  const practiceKeyRef = useRef('');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search); const inviteCode = (params.get('join') || '').toUpperCase().replace(/[^A-Z0-9]/g,''); if (inviteCode) setJoinCode(inviteCode);
@@ -92,7 +95,13 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       if (raw) {
         const saved = JSON.parse(raw);
         // Topic is free text now. Fold any old custom topic into it.
-        setS({ ...freshState(), ...saved, topic: saved.customTopic?.trim() || saved.topic || '', customTopic: '' });
+        const merged = { ...freshState(), ...saved, topic: saved.customTopic?.trim() || saved.topic || '', customTopic: '' };
+        if (merged.plan && merged.course?.trim() && merged.topic?.trim()) merged.onboarded = true;
+        if (merged.aiDiagnostic?.length && merged.aiDiagnostic.length !== 10) {
+          merged.aiDiagnostic = null; merged.aiDiagnosticMode = ''; merged.diagAnswers = {};
+          merged.diagSubmittedAt = null; merged.diagReport = null;
+        }
+        setS(merged);
       }
     } catch {}
     try {
@@ -111,6 +120,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         setDifficulty(runtime.difficulty || 1);
         setAnswered(runtime.answered || []);
         setCorrectCount(runtime.correctCount || 0);
+        explainKeyRef.current = runtime.explainKey || '';
+        practiceKeyRef.current = runtime.practiceKey || '';
       }
     } catch {}
     setRuntimeLoaded(true);
@@ -151,6 +162,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
               calendar: diagnostic.calendar, diagAnswers: diagnostic.answers || {},
               scoreBefore: diagnostic.scoreBefore ?? prev.scoreBefore,
               plan: diagnostic.plan || prev.plan, diagnosticSavedAt: diagnostic.savedAt,
+              onboarded: prev.onboarded || Boolean(diagnostic.course && (diagnostic.topic || diagnostic.customTopic)),
             } : {}),
           };
         });
@@ -206,6 +218,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       localStorage.setItem(RUNTIME_KEY, JSON.stringify({
         timer, sessionActive, explain, explainMode, questionMode,
         question, picked, difficulty, answered, correctCount,
+        explainKey: explainKeyRef.current, practiceKey: practiceKeyRef.current,
       }));
     } catch {}
   }, [loaded, runtimeLoaded, timer, sessionActive, explain, explainMode, questionMode, question, picked, difficulty, answered, correctCount]);
@@ -405,9 +418,33 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     return () => clearInterval(iv);
   }, []);
 
-  const diagQuestions = s.aiDiagnostic?.length ? s.aiDiagnostic.slice(0, 3) : [];
-  const diagScore = diagQuestions.filter((q, i) => s.diagAnswers[i] === q.answer).length;
-  const diagAnswered = Object.keys(s.diagAnswers).length;
+  const diagQuestions = s.aiDiagnostic?.length === 10 ? s.aiDiagnostic : [];
+  const diagSubmitted = Boolean(s.diagSubmittedAt && s.diagReport);
+  const diagScore = diagSubmitted ? s.diagReport.correct : 0;
+  const diagAnsweredCount = diagQuestions.filter((q, i) => s.diagAnswers[i] != null).length;
+  const diagAnswered = diagSubmitted ? diagQuestions.length : 0;
+  const diagnosticClean = Boolean(s.diagnosticSavedAt && s.plan
+    && s.diagnosticSavedSignature
+    && s.diagnosticSavedSignature === diagnosticSignature(s));
+  const diagnosticSaved = Boolean(s.diagnosticSavedAt && s.plan && s.course.trim() && topic);
+  function planInputs(state = s) {
+    return {
+      ...state, topic: state.topic.trim(),
+      diagnosticScore: state.diagSubmittedAt && state.diagReport ? state.diagReport.score : null,
+      recommendedIntensity: state.diagReport?.recommendation || null,
+      intensityChoice: state.intensityChoice || '',
+    };
+  }
+  function submitDiagnostic() {
+    if (diagQuestions.length !== 10 || diagAnsweredCount < 10) return;
+    const report = buildDiagnosticReport(diagQuestions, s.diagAnswers, s);
+    up({ diagReport: report, diagSubmittedAt: Date.now() });
+    setAiDiagMsg(`Marked. You scored ${report.correct} of 10. Read your report, choose your intensity, then save.`);
+  }
+  function changeDiagnosticAnswers() {
+    up({ diagSubmittedAt: null, diagReport: null });
+    setAiDiagMsg('Answers unlocked. Change them, then submit again.');
+  }
 
   function signInLocal(e) {
     e.preventDefault();
@@ -452,24 +489,24 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     window.location.assign('/index.html');
   }
   function makePlan() {
-    const plan = buildPlan({ ...s, topic });
-    const before = diagAnswered ? Math.round((diagScore / diagQuestions.length) * 100) : s.confidence * 20;
+    const plan = buildPlan(planInputs());
+    const before = diagSubmitted ? s.diagReport.score : s.confidence * 20;
     up({ plan, scoreBefore: before });
     setDifficulty(plan.difficultyStart);
   }
   async function generateDiagnostic() {
     if (!aiReady(s)) { setAiDiagMsg(aiBlockedReason(s)); return; }
-    setAiBusy('diagnostic'); setAiDiagMsg('Reading your material…');
+    setAiBusy('diagnostic'); setAiDiagMsg('Reading your material and making 10 questions…');
     const result = await requestAi('diagnostic', s, { topic });
     setAiBusy('');
-    if (result.ok && result.data.questions?.length) {
-      up({ aiDiagnostic: result.data.questions.slice(0, 3), aiDiagnosticMode: 'AI questions from your material', diagAnswers: {} });
-      setAiDiagMsg('New quick check made from your material. Answer it, then save.');
+    if (result.ok && result.data.questions?.length === 10) {
+      up({ aiDiagnostic: result.data.questions, aiDiagnosticMode: '10 AI questions from your material', diagAnswers: {}, diagSubmittedAt: null, diagReport: null });
+      setAiDiagMsg('10 questions made from your material. Answer all 10, then submit.');
     } else if (result.ok && result.data.insufficient) {
-      up({ aiDiagnostic: null, aiDiagnosticMode: '', diagAnswers: {} });
+      up({ aiDiagnostic: null, aiDiagnosticMode: '', diagAnswers: {}, diagSubmittedAt: null, diagReport: null });
       setAiDiagMsg(`Your material does not cover enough yet: ${result.data.reason} Add more material, then try again.`);
     } else {
-      up({ aiDiagnostic: null, aiDiagnosticMode: '', diagAnswers: {} });
+      up({ aiDiagnostic: null, aiDiagnosticMode: '', diagAnswers: {}, diagSubmittedAt: null, diagReport: null });
       setAiDiagMsg('AI unavailable right now. No preset questions were loaded. Try again when AI is back.');
     }
   }
@@ -497,14 +534,16 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (!s.course.trim()) missing.push('course');
     if (!topic) missing.push('topic');
     const complete = missing.length === 0;
-    const plan = complete ? buildPlan({ ...s, topic }) : s.plan;
-    const before = diagAnswered ? Math.round((diagScore / diagQuestions.length) * 100) : s.confidence * 20;
+    const plan = complete ? buildPlan(planInputs()) : s.plan;
+    const before = diagSubmitted ? s.diagReport.score : s.confidence * 20;
     const nextState = {
       ...s,
       diagnosticSavedAt: savedAt,
       plan,
+      onboarded: complete ? true : s.onboarded,
       scoreBefore: complete ? before : s.scoreBefore,
     };
+    nextState.diagnosticSavedSignature = diagnosticSignature(nextState);
     setS(nextState);
     persistState(nextState);
     if (complete) setDifficulty(plan.difficultyStart);
@@ -598,16 +637,25 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setSessionActive(true);
     setAnswered([]); setCorrectCount(0);
     setDifficulty(startDifficulty);
-    setQuestion(firstQuestion); setPicked(null);
-    setExplain(''); setExplainMode(''); setQuestionMode('');
-    explainRequestedRef.current = ''; practiceRequestedRef.current = '';
+    const keepExplain = explain && explainKeyRef.current === sessionContentKey();
+    const keepQuestion = question && practiceKeyRef.current === sessionContentKey();
+    setQuestion(keepQuestion ? question : firstQuestion); setPicked(null);
+    if (!keepExplain) { setExplain(''); setExplainMode(''); explainRequestedRef.current = ''; }
+    if (!keepQuestion) { setQuestionMode(''); practiceRequestedRef.current = ''; }
     try {
       localStorage.setItem(RUNTIME_KEY, JSON.stringify({
-        timer: nextTimer, sessionActive: true, explain: '', explainMode: '', questionMode: '',
-        question: firstQuestion, picked: null, difficulty: startDifficulty, answered: [], correctCount: 0,
+        timer: nextTimer, sessionActive: true,
+        explain: keepExplain ? explain : '', explainMode: keepExplain ? explainMode : '',
+        questionMode: keepQuestion ? questionMode : '',
+        question: keepQuestion ? question : firstQuestion, picked: null,
+        difficulty: startDifficulty, answered: [], correctCount: 0,
+        explainKey: explainKeyRef.current, practiceKey: practiceKeyRef.current,
       }));
     } catch {}
     goTab('session');
+  }
+  function sessionContentKey() {
+    return `${s.course}|${topic}|${s.style}|${s.diagnosticSavedAt || ''}|${s.materialText.length}|${s.materialText.slice(0, 80)}`;
   }
   async function loadExplain() {
     setExplain('Loading your explanation…'); setExplainMode('Loading');
@@ -616,6 +664,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       setExplainMode(aiBlockedReason(s));
       return;
     }
+    explainKeyRef.current = sessionContentKey();
     const result = await requestAi('explain', s, { topic });
     if (result.ok && result.data.text) {
       setExplain(result.data.trap ? `${result.data.text} Watch out: ${result.data.trap}` : result.data.text);
@@ -629,13 +678,15 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     }
   }
   useEffect(() => {
-    if (section !== 'session' || !loaded || !sessionActive || explain) return;
-    const key = `${topic}|${s.style}|${timer?.endsAt || ''}`;
+    if (section !== 'session' || !loaded || !s.plan) return;
+    if (explain && explainKeyRef.current === sessionContentKey()) return;
+    if (explain) { setExplain(''); setExplainMode(''); explainRequestedRef.current = ''; return; }
+    const key = sessionContentKey();
     if (explainRequestedRef.current === key) return;
     explainRequestedRef.current = key;
     loadExplain();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section, loaded, sessionActive, explain, topic, s.style, timer?.endsAt]);
+  }, [section, loaded, s.plan, explain, topic, s.style, s.aiConsent, s.materialText, s.diagnosticSavedAt]);
   async function generatePractice(diff, seen) {
     if (!aiReady(s)) {
       setQuestion(null);
@@ -644,6 +695,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       return;
     }
     setAiBusy('practice');
+    practiceKeyRef.current = sessionContentKey();
     const result = await requestAi('practice', s, { topic, difficulty: diff, exclude: seen });
     setAiBusy('');
     if (result.ok && result.data.question) {
@@ -657,13 +709,16 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   }
   function nextQuestion(diff, seen) { generatePractice(diff, seen); }
   useEffect(() => {
-    if (section !== 'session' || !loaded || !sessionActive || answered.length || picked != null) return;
-    const key = `${topic}|${timer?.endsAt || ''}`;
+    if (section !== 'session' || !loaded || !s.plan || answered.length || picked != null) return;
+    if (question && practiceKeyRef.current !== sessionContentKey()) { setQuestion(null); setQuestionMode(''); return; }
+    if (question) return;
+    const key = sessionContentKey();
     if (practiceRequestedRef.current === key) return;
     practiceRequestedRef.current = key;
-    generatePractice(difficulty, []);
+    setDifficulty(s.plan?.difficultyStart || difficulty);
+    generatePractice(s.plan?.difficultyStart || difficulty, []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section, loaded, sessionActive, answered.length, picked, topic, timer?.endsAt, s.aiConsent, s.materialText]);
+  }, [section, loaded, s.plan, question, answered.length, picked, topic, s.aiConsent, s.materialText, s.diagnosticSavedAt]);
   function answer(i) {
     if (picked != null || !question) return;
     setPicked(i);
@@ -780,7 +835,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         {NAV.map(([id, label, icon]) => {
           const active = SECTION_IDS.includes(section) && tab === id;
           return (
-            <a key={id} href={routeFor(id)} className={active ? 'on' : ''}  aria-current={active ? 'page' : undefined}>
+            <a key={id} href={routeFor(id)} className={active ? 'on' : ''} aria-current={active ? 'page' : undefined} onClick={() => persistState()}>
               <i aria-hidden="true">{icon}</i><span>{label}</span>
             </a>
           );
@@ -839,7 +894,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const matStats = materialStats(s.materialText);
   const gapBars = [
     { label: 'Confidence gap', note: `${s.confidence}/5 confidence on ${topic || 'your topic'}`, value: Math.round((1 - s.confidence / 5) * 100) },
-    { label: 'Diagnostic gap', note: diagAnswered ? `${diagScore}/${diagQuestions.length} quick check correct` : 'Quick check not answered yet', value: diagAnswered ? Math.round((1 - diagScore / diagQuestions.length) * 100) : null },
+    { label: 'Diagnostic gap', note: diagSubmitted ? `${diagScore}/${diagQuestions.length} knowledge check correct` : 'Knowledge check not submitted yet', value: diagSubmitted ? Math.round((1 - diagScore / diagQuestions.length) * 100) : null },
     { label: 'Practice gap', note: scoreAfter != null ? `Latest practice ${scoreAfter}%` : 'No practice session finished yet', value: scoreAfter != null ? 100 - scoreAfter : null },
   ];
   async function handleMaterialFile(file) {
@@ -870,7 +925,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     s, up, topic, greeting, firstName, peerCount, allMembers, pulse, summary,
     todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages,
     matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg,
-    diagScore, diagQuestions, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
+    diagScore, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, diagnosticClean, diagnosticSaved, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
     msgText, setMsgText, circleCall, circleAction, circleData, copied, setCopied, startSession,
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, difficulty,
     question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
@@ -892,7 +947,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   if (section === 'diagnostic') {
     return (
       <>
-        {renderChrome({ label: 'Save and build plan', sub: !s.course.trim() || !topic ? 'Saves now, add course + topic' : 'Saved on this device', onClick: () => { saveDiagnostic(); setTimeout(() => scrollToId('diagnostic-save'), 100); } })}
+        {renderChrome(diagnosticClean
+          ? { label: `Start ${s.plan.minutes} min session`, sub: `${topic} · ${s.plan.intensity}`, onClick: () => startSession() }
+          : { label: 'Save and build plan', sub: !s.course.trim() || !topic ? 'Saves now, add course + topic' : 'Then start your session', onClick: () => { saveDiagnostic(); setTimeout(() => scrollToId('diagnostic-save'), 100); } })}
         <Page {...ctx} />
       </>
     );
@@ -920,7 +977,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     <>
       {renderChrome(primary)}
       <main className={`wrap app-wrap page-shell page-${tab}`} key={tab} data-page={tab}>
-        {!s.onboarded && (
+        {!s.onboarded && !diagnosticSaved && !s.plan && (
           <div className="card" style={{ marginTop: 18, display: 'flex', gap: 14, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <div><b>Add your materials.</b><div className="muted small">Course, topic and notes help StudyPulse build your plan. Find Diagnostic in the side menu.</div></div>
             <a className="btn" href="/diagnostic.html">Upload materials</a>

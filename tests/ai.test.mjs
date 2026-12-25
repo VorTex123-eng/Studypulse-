@@ -73,8 +73,8 @@ test('mock provider: diagnostic questions validated, key sent as header not URL'
       seenUrl = url; seenHeaders = opts.headers; seenBody = JSON.parse(opts.body);
       return geminiReply({
         insufficient: false,
-        questions: [1, 2, 3].map(i => ({
-          q: `Question ${i}?`, options: ['a', 'b', 'c', 'd'], answer: 1, why: 'From the material.',
+        questions: Array.from({ length: 10 }, (_, i) => ({
+          q: `Question ${i + 1}?`, options: ['a', 'b', 'c', 'd'], answer: 1, why: 'From the material.', focus: `Focus ${i + 1}`,
         })),
       });
     };
@@ -82,7 +82,8 @@ test('mock provider: diagnostic questions validated, key sent as header not URL'
     await aiHandler({ method: 'POST', headers: {}, body: { task: 'diagnostic', consent: true, course: 'MTH 101', topic: 'Integration by Parts', material: MATERIAL } }, res);
     assert.equal(res.body.mode, 'gemini');
     assert.equal(res.body.model, 'model-a');
-    assert.equal(res.body.questions.length, 3);
+    assert.equal(res.body.questions.length, 10);
+    assert.equal(res.body.questions[0].focus, 'Focus 1');
     assert.ok(!seenUrl.includes('test-key'));
     assert.equal(seenHeaders['x-goog-api-key'], 'test-key');
     assert.match(seenBody.systemInstruction.parts[0].text, /peer accountability/);
@@ -154,6 +155,10 @@ test('output validation rejects duplicate options and bad answers', () => {
   assert.equal(validateAiOutput('practice', { question: { q: 'Q', options: ['a', 'a', 'b', 'c'], answer: 0 } }), null);
   assert.equal(validateAiOutput('practice', { question: { q: 'Q', options: ['a', 'b', 'c', 'd'], answer: 7 } }), null);
   assert.ok(validateAiOutput('pitfalls', { pitfalls: ['Sign errors', ''] }).pitfalls.length === 1);
+  const nine = Array.from({ length: 9 }, (_, i) => ({ q: `Q${i}`, options: ['a', 'b', 'c', 'd'], answer: 0, why: 'w', focus: 'F' }));
+  assert.equal(validateAiOutput('diagnostic', { questions: nine }), null);
+  const noFocus = [...nine, { q: 'Q9', options: ['a', 'b', 'c', 'd'], answer: 0, why: 'w' }];
+  assert.equal(validateAiOutput('diagnostic', { questions: noFocus }), null);
 });
 
 test('client: consent gate, excerpt bounds, fallback labelling data', async () => {

@@ -3,7 +3,7 @@ import { SegmentedControl, ConstraintControls, SCALE_LABELS } from '../controls.
 import MaterialField from '../MaterialField.js';
 
 // Diagnostic page. Route file: app/diagnostic/page.js
-export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions, generateDiagnostic, aiBusy, aiDiagMsg, joinCode, setJoinCode, joinCircle, createCircle, matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg }) {
+export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, generateDiagnostic, aiBusy, aiDiagMsg, joinCode, setJoinCode, joinCircle, createCircle, matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg, diagnosticClean, startSession }) {
   const savedTime = s.diagnosticSavedAt ? new Date(s.diagnosticSavedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   return (
     <div className="wrap app-wrap">
@@ -37,28 +37,70 @@ export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions,
           <p className="muted">Paste your notes or past questions, or upload a PDF, DOCX or TXT file. This is the material StudyPulse will adapt from, so add the real thing if you have it.</p>
           <MaterialField s={s} up={up} matStats={matStats} materialMsg={materialMsg} setMaterialMsg={setMaterialMsg} handleMaterialFile={handleMaterialFile} removeMaterial={removeMaterial} />
         </div>
-          <div className="card diagnostic-step diagnostic-step-three"><div className="step-label">Step 3 of 4</div><h3>Quick knowledge check</h3>
+          <div className="card diagnostic-step diagnostic-step-three"><div className="step-label">Step 3 of 4</div><h3>Knowledge check</h3>
+            <p className="muted">10 questions from your material. Answer all 10, then submit. Nothing is marked until you submit.</p>
             {!diagQuestions.length && (
-              <div className="empty-mini"><b>No questions yet.</b><span>Add your material in Step 2, turn on AI consent, then tap Make questions from my material. StudyPulse makes 3 questions from your material only.</span></div>
+              <div className="empty-mini"><b>No questions yet.</b><span>Add your material in Step 2, turn on AI consent, then tap Make 10 questions from my material.</span></div>
             )}
-            {diagQuestions.map((q, i) => (
-              <div key={i}>
-                <p className="small"><b>{i + 1}.</b> {q.q}</p>
-                <div className="row">{q.options.map((o, j) => (
-                  <button type="button" key={j} aria-pressed={s.diagAnswers[i] === j} className={`btn ${s.diagAnswers[i] === j ? 'lime' : 'ghost'}`}
+            {diagQuestions.map((q, i) => {
+              const picked = s.diagAnswers[i];
+              return (
+              <div key={i} className="diag-question">
+                <p className="diag-question-text"><b>{i + 1}.</b> {q.q}</p>
+                <div className="diag-options">{q.options.map((o, j) => {
+                  const state = diagSubmitted
+                    ? (j === q.answer ? ' right' : picked === j ? ' wrong' : '')
+                    : (picked === j ? ' picked' : '');
+                  return (
+                  <button type="button" key={j} disabled={diagSubmitted} aria-pressed={picked === j} className={`diag-option${state}`}
                     onClick={() => up({ diagAnswers: { ...s.diagAnswers, [i]: j } })}>{o}</button>
-                ))}</div>
+                  );
+                })}</div>
+                {diagSubmitted && <p className="diag-why" role="status">{picked === q.answer ? 'Correct. ' : 'Not quite. '}{q.why}</p>}
               </div>
-            ))}
+              );
+            })}
+            {diagQuestions.length > 0 && !diagSubmitted && (
+              <div className="diag-submit-row">
+                <p className="muted small" role="status">{diagAnsweredCount} of {diagQuestions.length} answered.</p>
+                <button type="button" className="btn lime diag-submit-btn" disabled={diagAnsweredCount < diagQuestions.length} onClick={submitDiagnostic}>
+                  Submit answers
+                </button>
+                {diagAnsweredCount < diagQuestions.length && <span className="muted small">Answer every question to submit.</span>}
+              </div>
+            )}
+            {diagSubmitted && s.diagReport && (
+              <div className="diag-report" role="status" aria-label="Diagnostic report">
+                <div className="diag-report-score">{s.diagReport.score}%</div>
+                <div>
+                  <h4>Your report</h4>
+                  <p>{s.diagReport.correct} of {s.diagReport.total} correct. {s.diagReport.advice}</p>
+                  {s.diagReport.weakTopics.length > 0
+                    ? <p><b>Weak parts:</b> {s.diagReport.weakTopics.join(', ')}.</p>
+                    : <p><b>Weak parts:</b> none in this check.</p>}
+                  {s.diagReport.strongTopics.length > 0 && <p><b>Strong parts:</b> {s.diagReport.strongTopics.join(', ')}.</p>}
+                  <p>Recommended intensity: <b>{s.diagReport.recommendation}</b>. You have the final say.</p>
+                  <div className="diag-intensity" role="group" aria-label="Choose session intensity">
+                    <button type="button" aria-pressed={!s.intensityChoice} className={`btn ${!s.intensityChoice ? 'lime' : 'ghost'}`}
+                      onClick={() => up({ intensityChoice: '' })}>Use recommendation</button>
+                    {['gentle', 'standard', 'deep'].map(choice => (
+                      <button type="button" key={choice} aria-pressed={s.intensityChoice === choice}
+                        className={`btn ${s.intensityChoice === choice ? 'lime' : 'ghost'}`}
+                        onClick={() => up({ intensityChoice: choice })}>{choice[0].toUpperCase() + choice.slice(1)}</button>
+                    ))}
+                  </div>
+                  <button type="button" className="btn ghost" onClick={changeDiagnosticAnswers}>Change answers</button>
+                </div>
+              </div>
+            )}
             <div className="ai-actions">
               <button type="button" className="btn lime" disabled={aiBusy === 'diagnostic'} onClick={generateDiagnostic}>
-                {aiBusy === 'diagnostic' ? 'Making questions…' : 'Make questions from my material'}
+                {aiBusy === 'diagnostic' ? 'Making 10 questions…' : diagQuestions.length ? 'Make 10 new questions' : 'Make 10 questions from my material'}
               </button>
               {s.aiDiagnosticMode && <span className="pill lime">{s.aiDiagnosticMode}</span>}
               {!s.aiConsent && <span className="muted small">Turn on AI consent in Step 2 first. Material stays on this device until then.</span>}
             </div>
             {aiDiagMsg && <p className="material-msg" role="status">{aiDiagMsg}</p>}
-            {diagQuestions.length > 0 && <p className="muted small">Diagnostic score: {diagScore}/{diagQuestions.length}</p>}
             <SegmentedControl label={`Confidence on ${topic || 'your topic'}`} value={s.confidence} labels={SCALE_LABELS.confidence} onChange={v => up({ confidence: v })} />
           </div>
           <div className="card diagnostic-step diagnostic-step-four"><div className="step-label">Step 4 of 4</div><h3>How today feels</h3>
@@ -72,7 +114,12 @@ export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions,
             <p className="save-indicator" role="status">{savedTime ? `Saved on this device at ${savedTime}. Changes also autosave here.` : 'Autosaves on this device as you type.'}</p>
             {diagnosticSaveMsg && <p className="diagnostic-save-msg" role="status">{diagnosticSaveMsg}</p>}
           </div>
-          <button className="btn lime diagnostic-save-btn" onClick={saveDiagnostic}>Save diagnostic</button>
+          <div className="diagnostic-save-actions">
+            <button className="btn lime diagnostic-save-btn" onClick={saveDiagnostic}>Save diagnostic</button>
+            {diagnosticClean && s.plan && (
+              <button className="btn diagnostic-start-btn" onClick={() => startSession()}>Start {s.plan.minutes} min session</button>
+            )}
+          </div>
         </div>
         {s.plan && (
           <div className="card dark" style={{ marginTop: 16 }}>
@@ -81,6 +128,7 @@ export default function DiagnosticPage({ s, up, topic, diagScore, diagQuestions,
             <p>{topic} · {s.plan.gapFocus} focus · {s.style} explanations{s.plan.recovery ? ` · then ${s.plan.recovery.minutes} min recovery` : ''}</p>
             <ul className="why">{s.plan.why.map((w, i) => <li key={i}>{w}</li>)}</ul>
             {s.plan.burnoutRisk !== 'steady' && <p><span className="pill lime">Burnout watch: {s.plan.burnoutRisk}</span> Intensity dialled down. Recovery is part of the plan.</p>}
+            <button className="btn lime plan-start" onClick={() => startSession()}>Start {s.plan.minutes} min session</button>
           </div>
         )}
       </section>

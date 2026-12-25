@@ -28,7 +28,7 @@ try {
       diagAnswers: {}, sessionsList: [], resources: [],
     }));
   });
-  await page.waitForTimeout(1200); await page.goto('http://localhost:3237/diagnostic.html');
+  await page.goto('http://localhost:3237/diagnostic.html', { waitUntil: 'domcontentloaded' }).catch(() => {}); await page.waitForTimeout(1200);
   await page.waitForFunction(() => document.body.textContent.includes('Upload PDF / DOCX / TXT'));
   check('upload button names PDF DOCX TXT', true);
   check('consent checkbox present unchecked', await page.locator('.ai-consent input').isChecked() === false);
@@ -46,9 +46,10 @@ try {
   await input.setInputFiles('/tmp/sp-material/notes.pdf');
   try { await page.waitForFunction(() => document.body.textContent.includes('words extracted'), null, { timeout: 30000 }); } catch(e) { console.log('BODY', await page.locator('body').innerText()); console.log('TA', await page.locator('#material-text').inputValue()); throw e; }
   body = await page.locator('body').innerText();
+  check('pdf compact summary no duplicate preview', body.includes('notes.pdf') && /words ready/.test(body) && !body.includes('characters') && await page.locator('.material-preview').count() === 0);
+  await page.getByRole('button', { name: 'View or edit text' }).click();
   let ta = await page.locator('#material-text').inputValue();
   check('pdf readable text not garbage', ta.includes('Integration by parts is a method') && ta.includes('LIATE') && !/�/.test(ta));
-  check('pdf preview word count filename', body.includes('notes.pdf') && /words ready/.test(body) && body.includes('characters'));
   await page.locator('.material-card').scrollIntoViewIfNeeded(); await page.waitForTimeout(500); await page.screenshot({ path: `${out}/diagnostic-pdf-mobile.png` });
 
   // Scanned/blank PDF rejected, previous material kept
@@ -74,7 +75,7 @@ try {
   check('remove clears', (await page.locator('#material-text').inputValue()) === '');
   await page.locator('#material-text').fill('Pasted notes about waves. Wave speed equals frequency times wavelength. '.repeat(3));
   body = await page.locator('body').innerText();
-  check('paste preview words', body.includes('Pasted material') && /words ready/.test(body));
+  check('paste words ready once', /words ready/.test(body) && await page.locator('.material-preview').count() === 0);
   await page.locator('.ai-consent input').check();
   check('consent can turn on', await page.locator('.ai-consent input').isChecked());
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

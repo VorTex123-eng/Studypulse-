@@ -1,7 +1,7 @@
 'use client';
 // Session page. Route file: app/session/page.js
 // Visual identity: one quiet focus room, timer first, then three steps.
-export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy }) {
+export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved }) {
   const finished = allMembers.filter(m => m.progress >= 100).length;
   const plannedSeconds = s.plan ? s.plan.minutes * 60 : 0;
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
@@ -62,7 +62,9 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             <div className="step-badge">1</div>
             <div className="kicker">Explain · {s.style}</div>
             <h2>Understand it first</h2>
-            <p className="session-explain">{explain || 'No explanation yet. Add your material in Diagnostic, turn on AI consent, then start a session.'}</p>
+            <p className="session-explain">{explain || (diagnosticSaved
+              ? (s.aiConsent ? 'Your explanation is being made from your saved material.' : 'Diagnostic saved. Turn on AI consent in Diagnostic to make an explanation from your material.')
+              : 'No explanation yet. Save your diagnostic with material and AI consent first.')}</p>
             {explainMode && <span className="pill">{explainMode}</span>}
           </article>
 
@@ -73,7 +75,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             {question ? <>
               <p className="practice-question"><b>{question.q}</b></p>
               {question.options.map((o, i) => (
-                <button key={i} className={`opt ${picked != null && i === question.answer ? 'right' : picked === i ? 'wrong' : ''}`} onClick={() => answer(i)}>{o}</button>
+                <button key={i} disabled={!sessionActive} className={`opt ${picked != null && i === question.answer ? 'right' : picked === i ? 'wrong' : ''}`} onClick={() => answer(i)}>{o}</button>
               ))}
               {picked != null && <>
                 <p role="status">{picked === question.answer ? 'Correct. ' : 'Not quite. '}{question.why}</p>
@@ -81,7 +83,8 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
               </>}
               <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
             {questionMode && <span className="pill">{aiBusy === 'practice' ? 'Making next question…' : questionMode}</span>}
-            </> : <p className="muted">No practice question yet. Questions are made only from your material.</p>}
+            </> : <p className="muted">{diagnosticSaved && s.aiConsent ? 'Your first practice question is being made from your saved material.' : 'No practice question yet. Questions are made only from your material.'}</p>}
+            {question && !sessionActive && <p className="muted small">Question ready. Start the session to answer it.</p>}
           </article>
 
           <article className="card session-step-card reflect-card">

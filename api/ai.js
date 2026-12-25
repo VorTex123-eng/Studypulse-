@@ -86,7 +86,7 @@ export function validateAiRequest(body) {
 }
 
 const SHAPES = {
-  diagnostic: '{"insufficient":false,"questions":[{"q":"question","options":["a","b","c","d"],"answer":0,"why":"one line"}]} exactly 3 questions, 4 options each, answer is the index of the correct option',
+  diagnostic: '{"insufficient":false,"questions":[{"q":"question","options":["a","b","c","d"],"answer":0,"why":"one line","focus":"short topic this question tests"}]} exactly 10 questions, 4 options each, answer is the index of the correct option, focus names the part of the material tested',
   explain: '{"insufficient":false,"text":"explanation under 160 words","trap":"common mistake from the material, one line"}',
   practice: '{"insufficient":false,"question":{"q":"question","options":["a","b","c","d"],"answer":0,"why":"one line"}} 4 options, answer is the index of the correct option',
   reflection: '{"insufficient":false,"analysis":"two short sentences on what the reflection shows","nextFocus":"one concrete next focus, under 12 words","encouragement":"one calm line for the circle check-in"}',
@@ -100,7 +100,7 @@ export function buildPrompt(input) {
     `Student state: confidence ${input.confidence}/5, energy ${input.energy}/5, stress ${input.stress}/5, session ${input.minutes} minutes.`,
   ].filter(Boolean).join('\n');
   const jobs = {
-    diagnostic: 'Write a 3-question diagnostic quick check from the material only. Questions test understanding, not copying lines. Difficulty rises across the 3.',
+    diagnostic: 'Write a 10-question diagnostic knowledge check from the material only. Cover different parts of the material. Questions test understanding, not copying lines. Difficulty rises across the 10. Each question needs a short focus naming the part tested, so weak topics can be reported.',
     explain: `Explain the topic from the material only, in a ${input.style} style. One concrete example taken from the material. End with the trap students fall into, only if the material supports it.`,
     practice: `Write one practice question at difficulty ${input.difficulty} of 3, from the material only.${input.exclude.length ? ` Do not repeat these questions: ${input.exclude.join(' | ')}` : ''}`,
     reflection: `Analyse this student reflection after a session${input.score != null ? ` where practice score was ${input.score}%` : ''}. Reflection: "${input.reflection}" Still fuzzy: "${input.fuzzy}". Name what is solid, what to fix next, and one calm encouragement they could share with their circle. No medical or mental-health claims.`,
@@ -118,7 +118,7 @@ function cleanQuestion(q) {
   if (options.length !== 4 || new Set(options).size !== 4) return null;
   const answer = Number(q.answer);
   if (!Number.isInteger(answer) || answer < 0 || answer > 3) return null;
-  return { q: str(q.q, 500), options, answer, why: str(q.why, 400) };
+  return { q: str(q.q, 500), options, answer, why: str(q.why, 400), focus: str(q.focus, 80) };
 }
 
 export function validateAiOutput(task, data) {
@@ -128,7 +128,8 @@ export function validateAiOutput(task, data) {
   }
   if (task === 'diagnostic') {
     const questions = (Array.isArray(data.questions) ? data.questions : []).map(cleanQuestion).filter(Boolean);
-    return questions.length >= 2 ? { questions: questions.slice(0, 3) } : null;
+    const unique = [...new Map(questions.map(q => [q.q.toLowerCase(), q])).values()];
+    return unique.length === 10 && unique.every(q => q.focus) ? { questions: unique } : null;
   }
   if (task === 'explain') {
     const text = str(data.text, 1600);
@@ -162,7 +163,7 @@ export function modelChain(env = process.env) {
   return chain.length ? [...new Set(chain)] : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 }
 
-async function callGemini(model, key, prompt, fetchImpl) {
+async function callGemini(model, key, prompt, fetchImpl, task = '') {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -177,7 +178,7 @@ async function callGemini(model, key, prompt, fetchImpl) {
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: {
             temperature: 0.4,
-            maxOutputTokens: 1200,
+            maxOutputTokens: task === 'diagnostic' ? 3200 : 1200,
             responseMimeType: 'application/json',
           },
         }),
@@ -215,7 +216,7 @@ export default async function handler(req, res) {
   const prompt = buildPrompt(input);
   let lastReason = 'Gemini unavailable';
   for (const model of modelChain()) {
-    const result = await callGemini(model, key, prompt, fetch);
+    const result = await callGemini(model, key, prompt, fetch, input.task);
     if (!result.ok) { lastReason = result.reason; continue; }
     const output = validateAiOutput(input.task, result.data);
     if (!output) { lastReason = 'Gemini output did not match the expected shape'; continue; }

@@ -21,11 +21,11 @@ const MATERIAL = 'Integration by parts notes. Choose u so it simplifies when dif
 
 const AI_REPLIES = {
   diagnostic: {
-    mode: 'gemini', model: 'mock', questions: [
-      { q: 'From your notes, for x times e to the x, what is u?', options: ['e to the x', 'x', 'the whole product', '1'], answer: 1, why: 'u simplifies when differentiated.' },
-      { q: 'What does LIATE put first?', options: ['Algebraic', 'Exponential', 'Logarithmic', 'Trigonometric'], answer: 2, why: 'Logarithmic comes first.' },
-      { q: 'What is the trap in your notes?', options: ['Forgetting C', 'Choosing u as the exponential', 'Using radians', 'Skipping dv'], answer: 1, why: 'It never simplifies.' },
-    ],
+    mode: 'gemini', model: 'mock', questions: Array.from({ length: 10 }, (_, i) => ({
+      q: i === 0 ? 'From your notes, for x times e to the x, what is u?' : `Question ${i + 1} from your notes?`,
+      options: ['e to the x', 'x', 'the whole product', '1'], answer: 1,
+      why: 'u simplifies when differentiated.', focus: 'Choosing u',
+    })),
   },
   explain: { mode: 'gemini', model: 'mock', text: 'From your notes: pick u as the part that simplifies when differentiated. For x times e to the x, u is x, so the new integral is smaller than the first.', trap: 'Choosing u as the exponential never simplifies.' },
   practice: { mode: 'gemini', model: 'mock', question: { q: 'Using LIATE from your notes, in x sin x which part is u?', options: ['sin x', 'x', 'both', 'neither'], answer: 1, why: 'Algebraic before trigonometric.' } },
@@ -75,8 +75,8 @@ try {
     const box = document.querySelector('.ai-consent input');
     return box?.checked && document.body.textContent.includes('Use AI with my material');
   }));
-  await page.getByRole('button', { name: 'Make questions from my material' }).click();
-  await page.waitForFunction(() => document.body.textContent.includes('AI questions from your material'));
+  await page.getByRole('button', { name: 'Make 10 questions from my material' }).click();
+  await page.waitForFunction(() => document.body.textContent.includes('10 AI questions from your material'));
   check('diagnostic AI questions rendered', await page.evaluate(() =>
     document.body.textContent.includes('From your notes, for x times e to the x')));
   check('diagnostic call carried consent and material', aiCalls.some(c => c.task === 'diagnostic' && c.consent === true && c.material.includes('LIATE')));

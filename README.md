@@ -8,7 +8,7 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 
 ## How it works
 
-1. **Diagnostic / Upload materials.** This is important, but it does not block the other pages. After sign-in, open it from the side drawer. Upload notes or past questions, add your course and topic, make 3 quick questions from your material, and say how your energy and time look today. StudyPulse uses that to adapt the plan and show the best next step. With AI consent on, Gemini makes the quick check from that same material.
+1. **Diagnostic / Upload materials.** This is important, but it does not block the other pages. After sign-in, open it from the side drawer. Upload notes or past questions, add your course and topic, make a 10-question knowledge check from your material, submit it for a report with weak topics and a recommended intensity you can override, and say how your energy and time look today. StudyPulse uses that to adapt the plan and show the best next step. With AI consent on, Gemini makes the knowledge check from that same material.
 2. **Plan.** Simple rules set the session length and intensity. Low energy means a shorter session. High stress means a gentler one, with time to rest.
 3. **Circle.** Create a room code or join with one. Classmates can check in, share progress and start together.
 4. **Session.** Learn, practise, then write down what still feels fuzzy.

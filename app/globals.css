@@ -1056,3 +1056,32 @@ h3{font-size:18px;line-height:1.3}
 .slide-controls{align-self:flex-end;padding:4px 6px}
 .slide-dots button{background:radial-gradient(circle,#b9b9c1 0 4px,transparent 5px)}
 .slide-dots button.on{background:radial-gradient(ellipse at 50% 50%,var(--lime) 0 9px,transparent 10px)}
+
+/* Diagnostic report flow: compact material, 10-question check, submit marking */
+.material-summary{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:#fbfbfc;margin-bottom:12px}
+.material-summary b{display:block;font-family:var(--display);font-size:15px;overflow-wrap:anywhere}
+.material-summary span{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;font-weight:650}
+.material-toggle{padding:10px 16px;flex:none}
+.diag-question{padding:16px 0;border-top:1px solid var(--line)}
+.diag-question:first-of-type{border-top:0}
+.diag-question-text{font-size:16px;line-height:1.5;margin:0 0 10px}
+.diag-options{display:grid;gap:9px}
+.diag-option{display:block;width:100%;text-align:left;background:#faf9f8;border:1.5px solid #e5e2de;border-radius:14px;padding:14px 16px;cursor:pointer;font-family:var(--body);font-size:15px;line-height:1.45;transition:border-color .15s ease,background .15s ease}
+.diag-option:hover:not(:disabled){border-color:#a6d451;background:#fff}
+.diag-option.picked{background:var(--lime);border-color:#a6d451;font-weight:700}
+.diag-option.right{background:#eef9d2;border-color:#8fbf3f;font-weight:700}
+.diag-option.wrong{background:var(--ink);color:#fff;border-color:var(--ink)}
+.diag-option:disabled{cursor:default;opacity:1}
+.diag-why{margin:10px 0 0;font-size:14px;line-height:1.55;color:#3c3c42}
+.diag-submit-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0 4px;border-top:1px solid var(--line)}
+.diag-submit-btn{padding:15px 26px;font-size:15px}
+.diag-submit-btn:disabled{opacity:.45;cursor:not-allowed}
+.diag-report{display:flex;gap:18px;flex-wrap:wrap;margin:16px 0;padding:18px;border:1.5px solid #cfd8a8;border-radius:20px;background:#fbfdf2}
+.diag-report-score{font-family:var(--display);font-size:52px;font-weight:850;letter-spacing:-.05em;line-height:1;background:var(--ink);color:var(--lime);border-radius:20px;padding:16px 18px;height:fit-content}
+.diag-report>div:last-child{flex:1 1 260px;min-width:0}
+.diag-report h4{margin:0 0 6px;font-size:20px}
+.diag-report p{margin:7px 0;line-height:1.55}
+.diag-intensity{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.diagnostic-save-actions{display:flex;gap:10px;flex-wrap:wrap}
+.diagnostic-start-btn{padding:15px 22px;font-size:15px;background:var(--ink);color:#fff}
+@media(max-width:640px){.diagnostic-save-actions{width:100%}.diagnostic-save-actions .btn{flex:1 1 100%}.diag-report-score{font-size:42px}}
