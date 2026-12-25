@@ -1207,3 +1207,43 @@ h3{font-size:18px;line-height:1.3}
   .landing-wrap>#how::before,.landing-wrap>#features::before{opacity:.42}
   .session-hero::before{opacity:.52}
 }
+
+/* Session expanding experiment: three divs, then one wide and two below. */
+.session-layout.session-expanding{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start}
+.session-expanding .session-step-card{min-width:0;will-change:transform}
+.session-expanding .session-step-body{display:block;opacity:1;visibility:visible;transition:none}
+.session-expanding .session-step-body-inner{overflow:visible;padding:2px 24px 26px;transform:none;transition:none}
+.session-expanding.is-three .session-read-grid,
+.session-expanding.is-three .session-reflect-grid,
+.session-expanding .is-secondary .session-read-grid,
+.session-expanding .is-secondary .session-reflect-grid{grid-template-columns:1fr}
+.session-expanding.is-three .practice-options,
+.session-expanding .is-secondary .practice-options{grid-template-columns:1fr}
+.session-expanding.is-three .weak-starter,
+.session-expanding .is-secondary .weak-starter{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.session-expanding.has-expanded{grid-template-columns:repeat(2,minmax(0,1fr))}
+.session-expanding.has-expanded .is-expanded{grid-column:1/-1;grid-row:1}
+.session-expanding.expanded-1 #session-step-2{grid-column:1;grid-row:2}
+.session-expanding.expanded-1 #session-step-3{grid-column:2;grid-row:2}
+.session-expanding.expanded-2 #session-step-1{grid-column:1;grid-row:2}
+.session-expanding.expanded-2 #session-step-3{grid-column:2;grid-row:2}
+.session-expanding.expanded-3 #session-step-1{grid-column:1;grid-row:2}
+.session-expanding.expanded-3 #session-step-2{grid-column:2;grid-row:2}
+.session-expanding .is-expanded{border-color:#cfd8a8;box-shadow:0 18px 44px rgba(23,23,25,.08)}
+.session-expanding .is-expanded .step-badge{background:var(--ink);color:var(--lime)}
+.session-expanding .is-expanded .session-step-chevron{transform:rotate(180deg);background:var(--lime);border-color:var(--lime)}
+.session-expanding .session-step-head{padding:20px 22px}
+.session-expanding .session-step-title{font-size:clamp(21px,2.4vw,29px)}
+@media(max-width:900px){
+  .session-layout.session-expanding,.session-expanding.has-expanded{display:flex;flex-direction:column;gap:14px}
+  .session-expanding .session-step-card{width:100%}
+  .session-expanding .mobile-closed .session-step-body{display:none}
+  .session-expanding .mobile-open .session-step-body{display:block}
+  .session-expanding .mobile-open .step-badge{background:var(--ink);color:var(--lime)}
+  .session-expanding .mobile-open .session-step-chevron{transform:rotate(180deg);background:var(--lime);border-color:var(--lime)}
+  .session-expanding .session-read-grid,.session-expanding .session-reflect-grid{grid-template-columns:1fr}
+  .session-expanding .practice-options{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){
+  .session-expanding .session-step-card{will-change:auto}
+}

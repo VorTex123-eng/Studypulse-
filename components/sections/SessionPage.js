@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 // Session page. Route file: app/session/page.js
 // Visual identity: one quiet focus room, timer first, then three steps.
 export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved, focus }) {
@@ -8,11 +8,75 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
   const phase = !sessionActive ? 0 : (s.fuzzy || s.reflection) ? 3 : answered.length ? 2 : 1;
   const latest = summary?.latest;
-  const [openStep, setOpenStep] = useState(() => phase || 1);
+  // Desktop experiment: start as three side by side divs. Clicking one,
+  // or one growing much longer than the others, expands it across the
+  // top and slides the other two below it side by side. Clicking the
+  // expanded step returns to three columns. Mobile keeps one open.
+  const [expandedStep, setExpandedStep] = useState(null);
+  const [mobileStep, setMobileStep] = useState(() => phase || 1);
+  const autoSuppressedRef = useRef(0);
+  const rectsRef = useRef(null);
+  const captureRects = () => {
+    rectsRef.current = [1,2,3].map(step => {
+      const el = document.getElementById(`session-step-${step}`);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    });
+  };
+  const chooseStep = (step) => {
+    captureRects();
+    setMobileStep(step);
+    setExpandedStep(current => {
+      if (current === step) { autoSuppressedRef.current = Date.now(); return null; }
+      return step;
+    });
+  };
   const openAndScroll = (step) => {
-    setOpenStep(step);
+    chooseStep(step);
     requestAnimationFrame(() => document.getElementById(`session-step-${step}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   };
+  useLayoutEffect(() => {
+    const before = rectsRef.current;
+    rectsRef.current = null;
+    if (!before || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    [1,2,3].forEach((step, i) => {
+      const el = document.getElementById(`session-step-${step}`);
+      const old = before[i];
+      if (!el || !old) return;
+      const r = el.getBoundingClientRect();
+      const dx = old.x - r.x, dy = old.y - r.y;
+      if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+      el.animate([
+        { transform: `translate(${dx}px, ${dy}px) scale(${Math.max(.72, Math.min(1.18, old.w / r.width))})`, opacity: .88 },
+        { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+      ], { duration: 560, easing: 'cubic-bezier(.22,1,.36,1)' });
+    });
+  }, [expandedStep]);
+  useEffect(() => {
+    let timer = null;
+    const measure = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (window.innerWidth <= 900 || expandedStep) return;
+        if (Date.now() - autoSuppressedRef.current < 12000) return;
+        const heights = [1,2,3].map(step => document.getElementById(`session-step-${step}`)?.getBoundingClientRect().height || 0);
+        const tallest = Math.max(...heights);
+        const others = heights.filter(h => h !== tallest);
+        const second = Math.max(...others, 1);
+        if (tallest > 640 && tallest > second * 1.38) {
+          captureRects();
+          setExpandedStep(heights.indexOf(tallest) + 1);
+        }
+      }, 350);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    [1,2,3].forEach(step => { const el = document.getElementById(`session-step-${step}`); if (el) observer.observe(el); });
+    window.addEventListener('resize', measure);
+    return () => { clearTimeout(timer); observer.disconnect(); window.removeEventListener('resize', measure); };
+  }, [expandedStep, explain, s.stuckAnswer, question, answered.length, s.reflectionAnalysis]);
+  const openStep = expandedStep || mobileStep;
   const stepStatus = {
     1: answered.length ? 'Read and practised' : sessionActive ? 'Reading now' : 'Start here',
     2: answered.length ? `${answered.length} answered · ${correctCount} correct` : question ? 'Question ready' : 'After reading',
@@ -20,7 +84,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
   };
   const stepDone = { 1: answered.length > 0, 2: answered.length > 0, 3: Boolean(s.fuzzy || s.reflection) };
   const StepHeader = ({ step, kicker, title }) => (
-    <button type="button" className="session-step-head" aria-expanded={openStep === step} aria-controls={`session-step-body-${step}`} onClick={() => setOpenStep(step)}>
+    <button type="button" className="session-step-head" aria-expanded={expandedStep === step} aria-controls={`session-step-body-${step}`} onClick={() => chooseStep(step)}>
       <span className={`step-badge${stepDone[step] ? ' done' : ''}`} aria-hidden="true">{stepDone[step] ? '✓' : step}</span>
       <span className="session-step-head-copy">
         <span className="kicker">{kicker}</span>
@@ -41,8 +105,8 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             <p className="page-purpose">Read your own material. Ask when stuck. Then practise, reflect, finish.</p>
             <ol className="session-steps" aria-label="Session steps">
               {[['Read',1],['Practice',2],['Reflect',3]].map(([label, step]) => (
-                <li key={step} className={openStep===step?'on':stepDone[step]?'done':''}>
-                  <button type="button" onClick={() => openAndScroll(step)} aria-expanded={openStep===step}><b>{stepDone[step] ? '✓' : step}</b><span>{label}</span></button>
+                <li key={step} className={expandedStep===step?'on':stepDone[step]?'done':''}>
+                  <button type="button" onClick={() => openAndScroll(step)} aria-expanded={expandedStep===step}><b>{stepDone[step] ? '✓' : step}</b><span>{label}</span></button>
                 </li>
               ))}
             </ol>
@@ -95,13 +159,13 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
       <section className="page-section session-content">
         <div className="session-sticky-bar" aria-label="Session timer and step">
           <span className="session-sticky-time">{timer ? mmss : plannedMmss}</span>
-          <span>{timer?.pausedLeft != null ? 'Paused' : sessionActive ? 'In session' : 'Timer ready'} · Step {openStep} of 3</span>
+          <span>{timer?.pausedLeft != null ? 'Paused' : sessionActive ? 'In session' : 'Timer ready'} · {expandedStep ? `Step ${expandedStep} expanded` : 'Three steps'}</span>
           <span className="session-sticky-progress"><i style={{ width: `${myProgress}%` }} /></span>
         </div>
-        <div className="session-layout session-accordion">
-          <article id="session-step-1" className={`card session-step-card explain-card${openStep===1?' is-open':' is-closed'}`}>
+        <div className={`session-layout session-accordion session-expanding${expandedStep ? ` has-expanded expanded-${expandedStep}` : ' is-three'}`}>
+          <article id="session-step-1" className={`card session-step-card explain-card${expandedStep===1?' is-open is-expanded':expandedStep?' is-secondary':' is-column'}${mobileStep===1?' mobile-open':' mobile-closed'}`}>
             <StepHeader step={1} kicker={`Read · ${s.style}`} title="Read your material now" />
-            <div id="session-step-body-1" className="session-step-body" aria-hidden={openStep!==1} inert={openStep!==1 ? true : undefined}><div className="session-step-body-inner">
+            <div id="session-step-body-1" className="session-step-body" data-mobile-hidden={mobileStep!==1}><div className="session-step-body-inner">
             <div className="session-read-grid"><div>
             <p className="session-read-note">Open your book, notes or PDF and read for this session. StudyPulse does not replace your material. It helps when you get stuck, then checks you with practice.</p>
             <div className="stuck-box">
@@ -141,9 +205,9 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             </div></div>
           </article>
 
-          <article id="session-step-2" className={`card session-step-card practice-card${openStep===2?' is-open':' is-closed'}`}>
+          <article id="session-step-2" className={`card session-step-card practice-card${expandedStep===2?' is-open is-expanded':expandedStep?' is-secondary':' is-column'}${mobileStep===2?' mobile-open':' mobile-closed'}`}>
             <StepHeader step={2} kicker={`Practice · difficulty ${difficulty}/3`} title="Prove it to yourself" />
-            <div id="session-step-body-2" className="session-step-body" aria-hidden={openStep!==2} inert={openStep!==2 ? true : undefined}><div className="session-step-body-inner"><div className="session-practice-inner">
+            <div id="session-step-body-2" className="session-step-body" data-mobile-hidden={mobileStep!==2}><div className="session-step-body-inner"><div className="session-practice-inner">
             {question ? <>
               <p className="practice-question"><b>{question.q}</b></p>
               <div className="practice-options">{question.options.map((o, i) => (
@@ -160,9 +224,9 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
             </div></div></div>
           </article>
 
-          <article id="session-step-3" className={`card session-step-card reflect-card${openStep===3?' is-open':' is-closed'}`}>
+          <article id="session-step-3" className={`card session-step-card reflect-card${expandedStep===3?' is-open is-expanded':expandedStep?' is-secondary':' is-column'}${mobileStep===3?' mobile-open':' mobile-closed'}`}>
             <StepHeader step={3} kicker="Reflect" title="Leave a trail" />
-            <div id="session-step-body-3" className="session-step-body" aria-hidden={openStep!==3} inert={openStep!==3 ? true : undefined}><div className="session-step-body-inner">
+            <div id="session-step-body-3" className="session-step-body" data-mobile-hidden={mobileStep!==3}><div className="session-step-body-inner">
             <div className="session-reflect-grid">
               <div><label htmlFor="session-fuzzy">What still feels fuzzy?</label>
               <textarea id="session-fuzzy" rows="3" placeholder="The part I still cannot explain without notes…" value={s.fuzzy} onChange={e => up({ fuzzy: e.target.value })} /></div>

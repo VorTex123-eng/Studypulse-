@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import aiHandler, {
   validateAiRequest, validateAiOutput, buildPrompt, modelChain,
-  STUDYPULSE_DNA, _resetRateLimitForTests,
+  STUDYPULSE_DNA, _resetRateLimitForTests, parseGeminiJson,
 } from '../api/ai.js';
 import {
-  aiReady, materialExcerpt, requestAi,
+  aiReady, materialExcerpt, materialExcerptForQuestion, requestAi,
   localReflection, localPitfalls,
 } from '../lib/ai.js';
 import { sessionFocus, focusLabel } from '../lib/focus.js';
@@ -132,7 +132,7 @@ test('insufficient material answer passes through honestly', async () => {
 test('rate limit returns 429 local fallback', async () => {
   await withEnv({ GEMINI_API_KEY: null }, async () => {
     let last = null;
-    for (let i = 0; i < 21; i++) {
+    for (let i = 0; i < 61; i++) {
       last = mockRes();
       await aiHandler({ method: 'POST', headers: { 'x-forwarded-for': '1.2.3.4' }, body: { task: 'explain', consent: true, material: MATERIAL } }, last);
     }
@@ -237,7 +237,7 @@ test('stuck part explain is bounded and grounded in saved material', async () =>
   assert.match(prompt, /Why does radius fall across a period/);
   assert.match(prompt, /from the material only, in analogy style/);
   assert.match(prompt, /Weak parts from the diagnostic report: Atomic radius/);
-  assert.match(prompt, /return insufficient instead of answering from general knowledge/);
+  assert.match(prompt, /Return insufficient only when the material lacks the core facts/);
 
   const state = {
     aiConsent: true, materialText: MATERIAL, course: 'CHM101', style: 'step-by-step',
@@ -252,3 +252,33 @@ test('stuck part explain is bounded and grounded in saved material', async () =>
   assert.ok(sent.material.includes('Integration by parts'));
 });
 
+
+
+test('hard stuck question: relevant excerpt, tolerant JSON, compact retry', async () => {
+  const longMaterial = ('Unrelated embroidery motifs and hoop notes. '.repeat(500))
+    + 'Ionisation energy dips at group 3 because the p electron is shielded and higher in energy. '
+    + 'Group 6 dips because paired p electrons repel. '.repeat(80);
+  const excerpt = materialExcerptForQuestion(longMaterial, 'Why ionisation energy dips group 3 group 6 paired repulsion?');
+  assert.ok(excerpt.length <= 14000);
+  assert.match(excerpt, /paired p electrons repel/);
+  assert.deepEqual(parseGeminiJson('```json\n{"text":"ok",}\n```'), { text: 'ok' });
+  assert.deepEqual(parseGeminiJson('Here: {"explanation":"alias"} done'), { explanation: 'alias' });
+  assert.equal(validateAiOutput('explain', { explanation: 'Alias works', commonMistake: 'Trap' }).text, 'Alias works');
+
+  await withEnv({ GEMINI_API_KEY: 'test-key', GEMINI_MODEL: 'model-a', GEMINI_FALLBACK_MODELS: 'model-b' }, async () => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      if (calls < 3) return { ok: true, status: 200, json: async () => ({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"text":"truncated' }] } }] }) };
+      return geminiReply({ insufficient: false, text: 'Hard answer in clear steps.', trap: 'Smooth rise assumption.' });
+    };
+    const res = mockRes();
+    await aiHandler({ method: 'POST', headers: {}, body: {
+      task: 'explain', consent: true, topic: 'Periodic trends', material: MATERIAL,
+      stuckQuestion: 'Explain every connected reason for the dips and reconcile shielding, penetration and repulsion.',
+    } }, res);
+    assert.equal(calls, 3);
+    assert.equal(res.body.mode, 'gemini');
+    assert.match(res.body.text, /Hard answer/);
+  });
+});

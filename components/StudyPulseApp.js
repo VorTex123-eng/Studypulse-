@@ -722,7 +722,13 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     } else if (result.ok && result.data.insufficient) {
       up({ stuckMsg: `Your saved material does not cover this yet: ${result.data.reason} Add that part to your material in Diagnostic, then try again.` });
     } else {
-      up({ stuckMsg: 'AI unavailable right now. Your stuck part is saved here. Try Explain this again in a bit.' });
+      const messages = {
+        'rate-limited': 'Too many AI requests just now. Wait a minute, then tap Explain this again. Your stuck part is saved here.',
+        'provider-rate-limited': 'The AI provider is rate limited right now. Wait a minute, then tap Explain this again. Your stuck part is saved here.',
+        'provider-timeout': 'That hard question timed out after retries. Your stuck part is saved here. Tap Explain this again, or shorten the exact part.',
+        'invalid-output': 'The AI answer came back in a broken format after retries. Your stuck part is saved here. Tap Explain this again.',
+      };
+      up({ stuckMsg: messages[result.code] || 'AI provider is unavailable right now. Your stuck part is saved here. Try Explain this again in a bit.' });
     }
   }
   async function generatePractice(diff, seen) {
