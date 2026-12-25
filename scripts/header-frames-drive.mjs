@@ -18,7 +18,7 @@ try {
   await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
   const t0 = Date.now();
   await page.reload({ waitUntil: 'domcontentloaded' });
-  const frames = [[700, 'frame-1-boot-lifted'], [1300, 'frame-2-headline-rising'], [2100, 'frame-3-underline-drawing'], [2900, 'frame-4-dot-landed'], [4200, 'frame-5-settled-pulse']];
+  const frames = [[1030, 'frame-1-boot-lifted'], [1630, 'frame-2-headline-rising'], [2430, 'frame-3-underline-drawing'], [3230, 'frame-4-dot-landed'], [4530, 'frame-5-settled-pulse']];
   const state = () => page.evaluate(() => {
     const hl = document.querySelector('.landing-hero h1 .hl');
     const after = getComputedStyle(hl, '::after');

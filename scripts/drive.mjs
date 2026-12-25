@@ -30,7 +30,7 @@ try {
   ok('branded loading screen on first load', await page.locator('.boot-screen').count() >= 1);
   await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
   await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(1250);
   ok('loading screen clears, reveal applied', await page.locator('.boot-screen').count() === 0 && await page.locator('.reveal.in').count() >= 1);
   ok('compact header: menu only, no top nav/sign out', await page.getByRole('button', { name: 'Open navigation menu' }).isVisible() && await page.locator('header').getByRole('button', { name: 'Sign out' }).count() === 0);
   ok('landing: no bottom pill, no floating CTA before sign in', await page.locator('.bottom-nav').count() === 0 && await page.locator('.floating-cta').count() === 0);

@@ -16,6 +16,26 @@ const BOOTED_KEY = 'studypulse-booted';
 const SECTION_IDS = ['today', 'circle', 'session', 'board', 'progress'];
 const PAGE_TITLES = { landing: 'StudyPulse', diagnostic: 'Diagnostic | StudyPulse', today: 'Today | StudyPulse', circle: 'Circle | StudyPulse', session: 'Session | StudyPulse', board: 'Board | StudyPulse', progress: 'Progress | StudyPulse' };
 
+// One loader for every page load: the lime ECG line is the progress bar.
+// A faint track shows the full route, the bright line draws across it, and
+// a glowing head travels the peaks. Reduced motion gets the full static line.
+const BOOT_ECG_PATH = 'M2 36h146l15-19 19 36 15-17h104l15-19 19 36 15-17h104l15-19 19 36 15-17h135';
+function BootScreen() {
+  return (
+    <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
+      <div className="boot-mark">
+        <div className="logo">Study<i>Pulse</i></div>
+        <svg className="boot-ecg" viewBox="0 0 640 72" aria-hidden="true" focusable="false">
+          <path className="boot-ecg-track" pathLength="100" d={BOOT_ECG_PATH} />
+          <path className="boot-ecg-progress" pathLength="100" d={BOOT_ECG_PATH} />
+          <path className="boot-ecg-travel" pathLength="100" d={BOOT_ECG_PATH} />
+        </svg>
+        <p>Finding your circle…</p>
+      </div>
+    </div>
+  );
+}
+
 
 // Shared shell: state, guards, header, drawer, bottom pill, floating button.
 // Static export writes connected HTML files (today.html, circle.html, ...).
@@ -195,7 +215,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const t = setTimeout(() => {
       setBooting(false);
       try { sessionStorage.setItem(BOOTED_KEY, '1'); } catch {}
-    }, reduced ? 80 : 450);
+    }, reduced ? 80 : 760);
     return () => clearTimeout(t);
   }, [loaded]);
   useEffect(() => {
@@ -718,14 +738,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   function renderChrome(primary, opts = {}) {
     const showNav = opts.showNav !== false;
     return <>
-      {booting && (
-        <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
-          <div className="boot-mark"><div className="logo">Study<i>Pulse</i></div>
-            <svg className="ecg boot-ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" /></svg>
-            <p>Finding your circle…</p><div className="boot-bar"><i /></div>
-          </div>
-        </div>
-      )}
+      {booting && <BootScreen />}
       <NotificationIsland queue={islandQueue} onDismiss={dismissIsland} onJoin={joinIsland} />
       <header className="top"><div className="top-in">
         <button ref={menuBtnRef} className="menu-btn" aria-label="Open navigation menu" aria-expanded={navOpen} aria-controls="side-nav" onClick={() => setNavOpen(true)}>
@@ -845,25 +858,12 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     up({ materialText: '', materialName: '', materialSource: '' });
     setMaterialMsg('Material removed. Paste or upload again when ready.');
   }
-  if (!loaded) return (
-    <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
-      <div className="boot-mark"><div className="logo">Study<i>Pulse</i></div>
-        <svg className="ecg boot-ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" /></svg>
-        <p>Finding your circle…</p><div className="boot-bar"><i /></div>
-      </div>
-    </div>
-  );
+  if (!loaded) return <BootScreen />;
 
   const redirecting =
     (section === 'landing' && Boolean(s.profile)) ||
     ((section === 'diagnostic' || SECTION_IDS.includes(section)) && !s.profile);
-  if (redirecting && !intentionalNavRef.current) return (
-    <div className="boot-screen" role="status" aria-label="Loading StudyPulse">
-      <div className="boot-mark"><div className="logo">Study<i>Pulse</i></div>
-        <p>Finding your circle…</p><div className="boot-bar"><i /></div>
-      </div>
-    </div>
-  );
+  if (redirecting && !intentionalNavRef.current) return <BootScreen />;
 
   // Props handed to the section page component for this route.
   const ctx = {
