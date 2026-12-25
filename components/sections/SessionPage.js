@@ -1,7 +1,7 @@
 'use client';
 // Session page. Route file: app/session/page.js
 // Visual identity: one quiet focus room, timer first, then three steps.
-export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved }) {
+export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved, focus }) {
   const finished = allMembers.filter(m => m.progress >= 100).length;
   const plannedSeconds = s.plan ? s.plan.minutes * 60 : 0;
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
@@ -48,6 +48,17 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
           </div>
         </div>
       </header>
+
+      {(focus?.weakTopics?.length > 0 || focus?.fuzzyPoint) && (
+        <section className="focus-banner" aria-label="Session focus">
+          <span className="pill lime">Session focus</span>
+          <p>
+            {focus.weakTopics.length > 0 && <>Focusing on your weak parts: <b>{focus.weakTopics.join(', ')}</b>. </>}
+            {focus.fuzzyPoint && <>Last fuzzy point: <b>{focus.fuzzyPoint}</b>.</>}
+          </p>
+          <small>Explanation and practice start here, from your material.</small>
+        </section>
+      )}
 
       {!sessionActive && latest && (
         <section className="card completion-card" aria-label="Last session summary">

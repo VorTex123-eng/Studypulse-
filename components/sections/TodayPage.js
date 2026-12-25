@@ -4,7 +4,7 @@ import MaterialField from '../MaterialField.js';
 
 // Today page. Route file: app/today/page.js
 // Visual identity: the daily dashboard. Greeting, reality, pulse and plan first.
-export default function TodayPage({ s, up, topic, greeting, firstName, peerCount, allMembers, pulse, summary, todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages, matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, startSession }) {
+export default function TodayPage({ s, up, topic, greeting, firstName, peerCount, allMembers, pulse, summary, todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages, focus, sessionActive, matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, startSession }) {
   return (
     <div className="section-page today-page">
     <header className="page-hero today-hero">
@@ -16,8 +16,8 @@ export default function TodayPage({ s, up, topic, greeting, firstName, peerCount
         <h1 className="page-title today-title">Today</h1>
         <p className="dash-focus">
           {topic
-            ? <>One focus today: <b>{topic}</b>. {peerCount === 0 ? 'Your circle is waiting for its first classmates.' : `${peerCount} classmate${peerCount === 1 ? '' : 's'} studying with you.`}</>
-            : 'Set one focus topic and your circle does the rest.'}
+            ? <>One focus today: <b>{topic}</b>. {s.plan ? `Start with ${s.plan.minutes} minutes.` : 'Build one realistic session.'}</>
+            : 'Set one focus topic and start reading.'}
         </p>
       </div>
       <div className="reality-strip" aria-label="Today's reality">
@@ -30,51 +30,30 @@ export default function TodayPage({ s, up, topic, greeting, firstName, peerCount
       <div className="today-sun" aria-hidden="true"><i /></div>
     </header>
 
-    <div className="dash-grid today-dashboard-grid">
-      <div className="card dark pulse-card">
-        <div className="pulse-card-head">
-          <div>
-            <div className="kicker" style={{ color: '#a7a7ae' }}>Circle pulse</div>
-            <div className="pulse-headline">{allMembers.length ? `${pulse}%` : '0 members'}</div>
-            <p className="small" style={{ color: '#c9c9cf' }}>
-              {allMembers.length === 0 ? 'Nobody here yet. Share your room code and start together.'
-                : peerCount === 0 ? 'Just you so far. Share your code.'
-                : `${allMembers.filter(m => m.progress >= 100).length}/${allMembers.length} finished · average progress`}
-            </p>
-            {s.circleCode && <span className="pill lime">Code {s.circleCode}</span>}
-          </div>
-          <div className="pulse-stage pulse-stage-sm" role="img" aria-label={`Circle pulse: ${allMembers.length} members, average progress ${pulse} percent`}>
-            <div className="pulse-ring" />
-            <div className="pulse-core"><b>{allMembers.length ? `${pulse}%` : '0'}</b><span>{allMembers.length ? 'pulse' : 'members yet'}</span></div>
-            {allMembers.slice(0, 5).map((m, i, arr) => {
-              const a = (i / Math.max(1, arr.length)) * Math.PI * 2 - Math.PI / 2;
-              return <div key={m.id} className="orbit-node" style={{ left: `${50 + 36 * Math.cos(a)}%`, top: `${50 + 36 * Math.sin(a)}%` }}>
-                <span className="live" /><b className="orbit-name">{m.name.replace(' (you)', '')}</b><small>{m.progress}%</small>
-              </div>;
-            })}
-            {allMembers.length === 0 && <div className="orbit-node empty-node" style={{ left: '50%', top: '12%' }}>Empty<small>invite peers</small></div>}
-          </div>
-        </div>
-        <svg className="ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" /></svg>
+    <div className="dash-grid today-dashboard-grid today-start-grid">
+      <div className="card plan-card today-plan-lead">
+        {s.plan ? (<>
+          <div className="kicker">Start reading · {s.course || 'today'}</div>
+          <div className="plan-minutes">{s.plan.minutes} <span>min</span> · {s.plan.intensity}</div>
+          <p className="today-plan-topic">{topic || 'Your topic'} · {s.plan.gapFocus} focus{s.plan.recovery ? ` · then ${s.plan.recovery.minutes} min recovery` : ''}</p>
+          {(focus?.weakTopics?.length > 0 || focus?.fuzzyPoint) && (
+            <div className="today-focus-note">
+              {focus.weakTopics.length > 0 && <p>Weak parts first: <b>{focus.weakTopics.join(', ')}</b>.</p>}
+              {focus.fuzzyPoint && <p>Last fuzzy point: <b>{focus.fuzzyPoint}</b>.</p>}
+            </div>
+          )}
+          <ul className="why">{s.plan.why.slice(0, 3).map((w, i) => <li key={i}>{w}</li>)}</ul>
+          {s.plan.burnoutRisk !== 'steady' && <p><span className="pill lime">Burnout watch: {s.plan.burnoutRisk}</span></p>}
+          <button className="btn lime plan-start today-start-button" onClick={() => startSession(false)}>{sessionActive ? 'Continue session' : `Start reading · ${s.plan.minutes} min`}</button>
+        </>) : (<>
+          <div className="kicker">Start reading</div>
+          <h2 className="today-no-plan">No plan yet</h2>
+          <p className="muted">Add your course, topic and material. StudyPulse will build a session that fits today.</p>
+          <a className="btn lime plan-start today-start-button" href="/diagnostic.html">Add material and build plan</a>
+        </>)}
       </div>
 
       <div className="dash-side">
-        {s.plan ? (
-          <div className="card plan-card">
-            <div className="kicker">Adaptive plan · {s.course || 'today'}</div>
-            <div className="plan-minutes">{s.plan.minutes} <span>min</span> · {s.plan.intensity}</div>
-            <p className="small muted">{topic} · {s.plan.gapFocus} focus{s.plan.recovery ? ` · then ${s.plan.recovery.minutes} min recovery` : ''}</p>
-            <ul className="why">{s.plan.why.slice(0, 3).map((w, i) => <li key={i}>{w}</li>)}</ul>
-            {s.plan.burnoutRisk !== 'steady' && <p><span className="pill lime">Burnout watch: {s.plan.burnoutRisk}</span></p>}
-            <button className="btn lime plan-start" onClick={() => startSession(false)}>Continue session</button>
-          </div>
-        ) : (
-          <div className="card empty-card plan-card">
-            <div className="kicker">Adaptive plan</div>
-            <h3>No plan yet</h3>
-            <p className="muted">Build a session that fits today.</p>
-          </div>
-        )}
         <div className="card summary-card">
           <div className="kicker">Daily summary</div>{matStats.words>0 && <p className="muted small" style={{margin:'6px 0 0'}}>{matStats.words} words of your material saved.</p>}
           {summary.sessions === 0 && <p className="muted small" style={{ margin: '8px 0 0' }}>No finished sessions yet.</p>}
@@ -84,6 +63,31 @@ export default function TodayPage({ s, up, topic, greeting, firstName, peerCount
               <div><b>{summary.streak}</b><span>day streak</span></div>
               <div><b>{scoreAfter != null ? `${scoreAfter}%` : 'Not yet'}</b><span>latest practice</span></div>
             </div>
+        </div>
+        <div className="card dark pulse-card today-circle-secondary">
+          <div className="pulse-card-head">
+            <div>
+              <div className="kicker" style={{ color: '#a7a7ae' }}>Circle pulse · optional</div>
+              <div className="pulse-headline">{allMembers.length ? `${pulse}%` : '0 members'}</div>
+              <p className="small" style={{ color: '#c9c9cf' }}>
+                {peerCount === 0 ? 'Solo works. Add classmates when you want accountability.'
+                  : `${allMembers.filter(m => m.progress >= 100).length}/${allMembers.length} finished · average progress`}
+              </p>
+              {s.circleCode && <span className="pill lime">Code {s.circleCode}</span>}
+            </div>
+            <div className="pulse-stage pulse-stage-sm" role="img" aria-label={`Circle pulse: ${allMembers.length} members, average progress ${pulse} percent`}>
+              <div className="pulse-ring" />
+              <div className="pulse-core"><b>{allMembers.length ? `${pulse}%` : '0'}</b><span>{allMembers.length ? 'pulse' : 'members yet'}</span></div>
+              {allMembers.slice(0, 5).map((m, i, arr) => {
+                const a = (i / Math.max(1, arr.length)) * Math.PI * 2 - Math.PI / 2;
+                return <div key={m.id} className="orbit-node" style={{ left: `${50 + 36 * Math.cos(a)}%`, top: `${50 + 36 * Math.sin(a)}%` }}>
+                  <span className="live" /><b className="orbit-name">{m.name.replace(' (you)', '')}</b><small>{m.progress}%</small>
+                </div>;
+              })}
+              {allMembers.length === 0 && <div className="orbit-node empty-node" style={{ left: '50%', top: '12%' }}>Empty<small>invite peers</small></div>}
+            </div>
+          </div>
+          <svg className="ecg" viewBox="0 0 600 54" aria-hidden="true"><path d="M0 27h90l14-20 20 38 16-18h110l14-20 20 38 16-18h110l14-20 20 38 16-18h140" /></svg>
         </div>
       </div>
     </div>

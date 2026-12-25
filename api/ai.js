@@ -69,6 +69,11 @@ export function validateAiRequest(body) {
   if (task === 'pitfalls' && !resources.length) return { error: 'no board items provided', code: 'insufficient-material' };
   const reflection = str(body.reflection, MAX_TEXT);
   const fuzzy = str(body.fuzzy, MAX_TEXT);
+  const weakTopics = [...new Set(
+    (Array.isArray(body.weakTopics) ? body.weakTopics : [])
+      .map(x => str(x, 80)).filter(Boolean),
+  )].slice(0, 5);
+  const fuzzyPoint = str(body.fuzzyPoint, 300);
   if (task === 'reflection' && !reflection && !fuzzy) return { error: 'nothing to analyse', code: 'insufficient-material' };
   return {
     task,
@@ -81,7 +86,7 @@ export function validateAiRequest(body) {
     stress: clampInt(body.stress, 1, 5, 3),
     minutes: clampInt(body.minutes, 5, 180, 25),
     exclude: Array.isArray(body.exclude) ? body.exclude.slice(0, 20).map(q => str(q, 300)) : [],
-    material, resources, reflection, fuzzy,
+    material, resources, reflection, fuzzy, weakTopics, fuzzyPoint,
     score: body.score == null ? null : clampInt(body.score, 0, 100, null),
   };
 }
@@ -95,15 +100,22 @@ const SHAPES = {
 };
 
 export function buildPrompt(input) {
+  const focus = ['explain', 'practice'].includes(input.task)
+    ? [
+        input.weakTopics?.length && `Weak parts from the diagnostic report: ${input.weakTopics.join(', ')}.`,
+        input.fuzzyPoint && `Last fuzzy point from the student: ${input.fuzzyPoint}.`,
+      ].filter(Boolean).join('\n')
+    : '';
   const context = [
     input.course && `Course: ${input.course}`,
     input.topic && `Topic: ${input.topic}`,
+    focus,
     `Student state: confidence ${input.confidence}/5, energy ${input.energy}/5, stress ${input.stress}/5, session ${input.minutes} minutes.`,
   ].filter(Boolean).join('\n');
   const jobs = {
     diagnostic: 'Write a 10-question diagnostic knowledge check from the material only. Cover different parts of the material. Questions test understanding, not copying lines. Difficulty rises across the 10. Each question needs a short focus naming the part tested, so weak topics can be reported.',
-    explain: `Explain the topic from the material only, in a ${input.style} style. One concrete example taken from the material. End with the trap students fall into, only if the material supports it.`,
-    practice: `Write one practice question at difficulty ${input.difficulty} of 3, from the material only.${input.exclude.length ? ` Do not repeat these questions: ${input.exclude.join(' | ')}` : ''}`,
+    explain: `Explain the topic from the material only, in a ${input.style} style. Start with the weak parts and last fuzzy point named above when the material covers them. One concrete example taken from the material. End with the trap students fall into, only if the material supports it.`,
+    practice: `Write one practice question at difficulty ${input.difficulty} of 3, from the material only. Test one weak part or the last fuzzy point named above when the material covers it.${input.exclude.length ? ` Do not repeat these questions: ${input.exclude.join(' | ')}` : ''}`,
     reflection: `Analyse this student reflection after a session${input.score != null ? ` where practice score was ${input.score}%` : ''}. Reflection: "${input.reflection}" Still fuzzy: "${input.fuzzy}". Name what is solid, what to fix next, and one calm encouragement they could share with their circle. No medical or mental-health claims.`,
     pitfalls: `Summarise the common mistakes from these circle board items only. Merge duplicates. Board items:\n${input.resources.map(r => `- [${r.kind}] ${r.title}${r.topic ? ` (${r.topic})` : ''}`).join('\n')}`,
   };

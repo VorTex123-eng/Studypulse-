@@ -8,6 +8,7 @@ import {
   aiReady, materialExcerpt, requestAi,
   localReflection, localPitfalls,
 } from '../lib/ai.js';
+import { sessionFocus, focusLabel } from '../lib/focus.js';
 
 const MATERIAL = 'Integration by parts: choose u so it simplifies when differentiated. '
   + 'For x times e to the x, u equals x and dv equals e to the x dx. '
@@ -184,4 +185,42 @@ test('client: consent gate, excerpt bounds, fallback labelling data', async () =
     localPitfalls([{ kind: 'pitfall', title: 'Wrong u' }, { kind: 'note', title: 'Skip' }, { kind: 'stuck', title: 'Stuck: signs' }]),
     ['Wrong u', 'signs'],
   );
+});
+
+
+test('weak topics and last fuzzy point feed session AI only', async () => {
+  const state = {
+    aiConsent: true, materialText: MATERIAL, course: 'CHM101', style: 'step-by-step',
+    diagReport: { weakTopics: ['Atomic radius', 'Atomic radius', 'Ionisation energy'] },
+    sessionsList: [{ fuzzy: 'older point' }, { fuzzy: 'why radius falls across a period' }],
+  };
+  assert.deepEqual(sessionFocus(state), {
+    weakTopics: ['Atomic radius', 'Ionisation energy'],
+    fuzzyPoint: 'why radius falls across a period',
+  });
+  assert.match(focusLabel(sessionFocus(state)), /Focusing on your weak parts/);
+
+  const sent = [];
+  for (const task of ['explain', 'practice', 'diagnostic']) {
+    await requestAi(task, state, { topic: 'Atomic Theory' }, async (url, opts) => {
+      sent.push(JSON.parse(opts.body));
+      return { json: async () => ({ mode: 'local-fallback', reason: 'test' }) };
+    });
+  }
+  assert.deepEqual(sent[0].weakTopics, ['Atomic radius', 'Ionisation energy']);
+  assert.equal(sent[1].fuzzyPoint, 'why radius falls across a period');
+  assert.equal(sent[2].weakTopics, undefined);
+
+  const input = validateAiRequest({
+    task: 'practice', consent: true, topic: 'Atomic Theory', material: MATERIAL,
+    weakTopics: ['Atomic radius', 'Atomic radius', 'x'.repeat(100), 4, null, 'Ionisation energy', 'Extra'],
+    fuzzyPoint: 'why radius falls across a period',
+  });
+  assert.equal(input.weakTopics.length, 5);
+  assert.equal(input.weakTopics[1].length, 80);
+  const prompt = buildPrompt(input);
+  assert.match(prompt, /Weak parts from the diagnostic report: Atomic radius/);
+  assert.match(prompt, /Last fuzzy point from the student: why radius falls/);
+  assert.match(prompt, /Test one weak part or the last fuzzy point/);
+  assert.match(prompt, /from the material only/);
 });

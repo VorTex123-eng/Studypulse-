@@ -7,6 +7,7 @@ import { backendEnabled, backendMutation, backendQuery, backendUnavailable, sha2
 import NotificationIsland from './NotificationIsland.js';
 import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } from '../lib/ai.js';
 import { buildDiagnosticReport, diagnosticSignature } from '../lib/diagnostic.js';
+import { sessionFocus } from '../lib/focus.js';
 import { freshIslandNotifications, notificationLabel, readSeenNotificationIds, rememberSeenNotificationIds } from '../lib/notifications.js';
 
 const KEY = 'studypulse-v2';
@@ -271,6 +272,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const topic = s.topic.trim();
   const summary = progressSummary(s.sessionsList);
   const scoreAfter = summary.latest?.score ?? null;
+  const focus = sessionFocus(s);
 
   function remaining() {
     if (!timer) return 0;
@@ -660,7 +662,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     goTab('session');
   }
   function sessionContentKey() {
-    return `${s.course}|${topic}|${s.style}|${s.diagnosticSavedAt || ''}|${s.materialText.length}|${s.materialText.slice(0, 80)}`;
+    return `${s.course}|${topic}|${s.style}|${s.diagnosticSavedAt || ''}|${s.materialText.length}|${s.materialText.slice(0, 80)}|${focus.weakTopics.join(',')}|${focus.fuzzyPoint}`;
   }
   async function loadExplain() {
     setExplain(''); setExplainMode(''); setExplainLoading(true);
@@ -692,7 +694,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     explainRequestedRef.current = key;
     loadExplain();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section, loaded, s.plan, explain, topic, s.style, s.aiConsent, s.materialText, s.diagnosticSavedAt]);
+  }, [section, loaded, s.plan, explain, topic, s.style, s.aiConsent, s.materialText, s.diagnosticSavedAt, focus.weakTopics.join(','), focus.fuzzyPoint]);
   async function generatePractice(diff, seen) {
     if (!aiReady(s)) {
       setQuestion(null);
@@ -724,7 +726,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setDifficulty(s.plan?.difficultyStart || difficulty);
     generatePractice(s.plan?.difficultyStart || difficulty, []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section, loaded, s.plan, question, answered.length, picked, topic, s.aiConsent, s.materialText, s.diagnosticSavedAt]);
+  }, [section, loaded, s.plan, question, answered.length, picked, topic, s.aiConsent, s.materialText, s.diagnosticSavedAt, focus.weakTopics.join(','), focus.fuzzyPoint]);
   function answer(i) {
     if (picked != null || !question) return;
     setPicked(i);
@@ -958,7 +960,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   // Props handed to the section page component for this route.
   const ctx = {
     s, up, topic, greeting, firstName, peerCount, allMembers, pulse, summary,
-    todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages,
+    todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages, focus,
     matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg,
     diagScore, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, diagnosticClean, diagnosticSaved, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
     msgText, setMsgText, circleCall, circleAction, circleData, copied, setCopied, startSession,
@@ -993,7 +995,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   // ---------- Dashboard ----------
   const primary =
     tab === 'today' ? (s.plan
-      ? { label: 'Go to your circle', sub: peerCount ? `${peerCount} peer${peerCount === 1 ? '' : 's'} waiting` : 'Share your room code', onClick: () => navTo('circle') }
+      ? { label: sessionActive ? 'Continue session' : `Start reading · ${s.plan.minutes} min`, sub: focus.weakTopics.length ? `Weak parts: ${focus.weakTopics.slice(0, 2).join(', ')}` : topic || 'Your topic', onClick: () => startSession() }
       : (!s.course.trim() || !topic
         ? { label: 'Diagnostic / Upload materials', sub: 'Important for your plan', onClick: () => { persistState(); intentionalNavRef.current = '/diagnostic.html'; window.location.assign('/diagnostic.html'); } }
         : { label: 'Build my plan', sub: 'For the day you actually have', onClick: makePlan }))
