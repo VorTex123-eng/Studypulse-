@@ -156,3 +156,8 @@ API returns `local-fallback` and the UI labels local content
 
 Local development: put `GEMINI_API_KEY=` in `.env.local` (gitignored).
 Never commit a real key. `.env.example` stays blank.
+
+
+## Circle finish flow
+
+Finishing a Circle Session saves progress once, marks that member finished, notifies everyone else in the Dynamic Island, and shows a completion summary inside Circle. The finished member remains in the workspace, can see who is still focusing, encourage or message them, view progress, stay, or leave. Timer zero with a reflection saves automatically. Timer zero without a reflection or fuzzy point stops at 00:00 and prompts Reflect now or Finish now, with no silent save or notification. Everyone finishing does not kick members back to setup. Admin end returns everyone to setup and keeps the group and code. Admin delete exits everyone and invalidates the code.

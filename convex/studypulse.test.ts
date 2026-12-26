@@ -174,6 +174,28 @@ describe("StudyPulse Convex Phase 1", () => {
     expect(circle.members.find((m: any) => m.name === "Tunde").status).toBe("finished");
     expect(circle.notifications[0].kind).toBe("session-finished");
     expect(circle.notifications[0].text).toContain("Tunde finished their session");
+    expect(finished.allFinished).toBe(false);
+    const adaNotesAfterFinish = circle.notifications.length;
+    const duplicateFinish = await t.mutation(api.study.completeSession, {
+      ...tunde, code: "LIFE12", clientSessionId: "life-tunde-1", course: "CHM 101", topic: "Periodicity",
+      minutes: 10, correct: 2, answered: 3, score: 67, energy: 3, stress: 2,
+      fuzzy: "Shielding", reflection: "Clearer", completedAt: Date.now(),
+    });
+    expect(duplicateFinish.duplicate).toBe(true);
+    expect(duplicateFinish.progress.totalSessions).toBe(1);
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "LIFE12" });
+    expect(circle.notifications).toHaveLength(adaNotesAfterFinish);
+    const adaFinished = await t.mutation(api.study.completeSession, {
+      ...ada, code: "LIFE12", clientSessionId: "life-ada-1", course: "CHM 101", topic: "Periodicity",
+      minutes: 20, correct: 4, answered: 5, score: 80, energy: 5, stress: 1,
+      fuzzy: "", reflection: "Radius falls across a period", completedAt: Date.now(),
+    });
+    expect(adaFinished.allFinished).toBe(true);
+    expect(adaFinished.circleSessionEnded).toBe(false);
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "LIFE12" });
+    expect(circle.members.every((m: any) => m.status === "finished" && m.progress === 100)).toBe(true);
+    expect(circle.notifications[0].kind).toBe("session-finished");
+    expect(circle.notifications[0].text).toContain("Ada finished their session");
 
     await expect(t.mutation(api.circles.endCircleSession, { ...tunde, code: "LIFE12" }))
       .rejects.toThrow(/Only the circle admin/);

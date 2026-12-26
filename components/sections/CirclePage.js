@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SegmentedControl, PillStepper, SCALE_LABELS } from '../controls.js';
 // Circle page. Route file: app/circle/page.js
 // Visual identity: a dark room. Members orbit the room code.
-export default function CirclePage({ s, up, topic, summary, peerCount, allMembers, messages, msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, createCircle, joinCode, setJoinCode, joinCircle, copied, setCopied, circleMsg, setCircleMsg, startCircleSession, sessionMode, circleFinished, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, circleMaterial, sharedMaterialText, completeSession, timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, questionMode, analyseReflection, aiBusy }) {
+export default function CirclePage({ s, up, topic, summary, peerCount, allMembers, messages, msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, createCircle, joinCode, setJoinCode, joinCircle, copied, setCopied, circleMsg, setCircleMsg, startCircleSession, sessionMode, circleFinished, circleCompletion, circleTimeUpPrompt, completingSession, stayInCircle, viewCircleProgress, leaveCircleFromSummary, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, circleMaterial, sharedMaterialText, completeSession, timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, questionMode, analyseReflection, aiBusy }) {
   const circle = circleData?.circle || {};
   const isAdmin = Boolean(circleData?.me?.isAdmin);
   const displayName = circle.name || s.circleName || `${circle.course || s.course || 'Study'} Circle`;
@@ -41,7 +41,8 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
   const visibleMessages = showAllCheckins ? recentMessages : recentMessages.slice(0, 3);
   const wordCount = (text) => String(text || '').trim() ? String(text).trim().split(/\s+/).length : 0;
   const inCircleTimer = sessionActive && sessionMode === 'circle';
-  const inSessionView = Boolean(s.joined && circleSessionState === 'active');
+  const inSessionView = Boolean(s.joined && (circleSessionState === 'active' || circleCompletion));
+  const focusingMembers = allMembers.filter(m => ['focusing', 'studying'].includes(m.status));
   const sessionHeadingRef = useRef(null);
   const setupHeadingRef = useRef(null);
   const previousSessionStateRef = useRef(circleSessionState);
@@ -150,7 +151,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
           </section>
         )}
 
-        {s.joined && circleSessionState === 'active' && (
+        {s.joined && inSessionView && (
           <section id="circle-session-workspace" className="circle-session-workspace" aria-label="Circle Session">
             <div className="circle-session-head">
               <div>
@@ -160,17 +161,52 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
               </div>
               <div className="circle-session-timer" aria-label={inCircleTimer ? `Time left ${mmss}` : `Planned ${plannedMmss}`}>
                 <b>{inCircleTimer ? mmss : circleFinished ? 'Done' : plannedMmss}</b>
-                <span>{timer?.pausedLeft != null ? 'Paused' : inCircleTimer ? 'time left' : circleFinished ? 'finished' : 'your time'}</span>
+                <span>{circleTimeUpPrompt ? 'time up' : timer?.pausedLeft != null && timer.pausedLeft > 0 ? 'Paused' : inCircleTimer ? 'time left' : circleFinished ? 'finished' : 'your time'}</span>
                 <i><em style={{ width: `${circleFinished ? 100 : myProgress}%` }} /></i>
               </div>
             </div>
             <div className="circle-session-actions">
               {!inCircleTimer && !circleFinished && <button className="btn lime" onClick={() => startCircleSession()}>Start my circle session</button>}
               {inCircleTimer && timer?.pausedLeft == null && <button className="btn circle-dark-btn" onClick={() => setTimer({ ...timer, pausedLeft: rem })}>Pause</button>}
-              {inCircleTimer && timer?.pausedLeft != null && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
-              {inCircleTimer && <button className="btn circle-finish-btn" onClick={() => completeSession()}>Finish circle session</button>}
+              {inCircleTimer && timer?.pausedLeft != null && timer.pausedLeft > 0 && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
+              {inCircleTimer && !circleTimeUpPrompt && <button className="btn circle-finish-btn" disabled={completingSession} onClick={() => completeSession()}>{completingSession ? 'Saving session…' : circleTimeUpPrompt ? 'Finish now' : 'Finish circle session'}</button>}
               {isAdmin && <button className="btn circle-dark-btn danger" onClick={() => confirmAction('End the circle session for everyone? The group and code will remain.', () => circleAction('circles:endCircleSession', {}, 'Circle session ended. Everyone was notified.'))}>End for everyone</button>}
             </div>
+
+            {circleTimeUpPrompt && (
+              <div id="circle-time-up" className="circle-time-up" role="alert">
+                <div>
+                  <span className="kicker">Time is up</span>
+                  <h3>Reflect, then finish. Or finish now.</h3>
+                  <p>Your timer stopped at 00:00. This session is not saved to Progress yet, and your circle has not been notified yet.</p>
+                </div>
+                <div className="circle-completion-actions">
+                  <button type="button" className="btn lime" onClick={() => { document.getElementById('circle-fuzzy')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => document.getElementById('circle-fuzzy')?.focus(), 350); }}>Reflect now</button>
+                  <button type="button" className="btn circle-finish-btn" disabled={completingSession} onClick={() => completeSession({ fromTimerZero: true })}>{completingSession ? 'Saving session…' : 'Finish now'}</button>
+                </div>
+              </div>
+            )}
+            {circleCompletion && (
+              <div id="circle-completion-summary" className="circle-completion-summary" role="status" aria-label="Circle session completion summary">
+                <div className="circle-completion-main">
+                  <span className="kicker">Session saved to Progress</span>
+                  <h3>{circleCompletion.allFinished ? 'Everyone finished.' : 'You finished. Your circle was notified.'}</h3>
+                  <p>{circleCompletion.course}{circleCompletion.topic ? ` · ${circleCompletion.topic}` : ''}. {focusingMembers.length ? `${focusingMembers.length} ${focusingMembers.length === 1 ? 'person is' : 'people are'} still focusing. You can stay, encourage or message them.` : 'Nobody is focusing right now. Stay with the circle, view progress, or leave when ready.'}</p>
+                  <p className="circle-completion-sync">{circleCompletion.backendSaved ? 'Progress and circle status synced.' : 'Saved on this device. Circle sync is pending until the updated backend is available.'}</p>
+                  {(circleCompletion.fuzzy || circleCompletion.reflection) && <p className="circle-completion-note">{circleCompletion.reflection || `Still fuzzy: ${circleCompletion.fuzzy}`}</p>}
+                </div>
+                <div className="circle-completion-stats" aria-label="Completion stats">
+                  <div><b>{circleCompletion.minutes}m</b><span>read</span></div>
+                  <div><b>{circleCompletion.correct}/{circleCompletion.answered}</b><span>practice</span></div>
+                  <div><b>{circleCompletion.score != null ? `${circleCompletion.score}%` : 'Done'}</b><span>score</span></div>
+                </div>
+                <div className="circle-completion-actions">
+                  <button type="button" className="btn lime" onClick={viewCircleProgress}>View progress</button>
+                  <button type="button" className="btn circle-dark-btn" onClick={stayInCircle}>Stay in circle</button>
+                  <button type="button" className="btn circle-dark-btn danger" onClick={leaveCircleFromSummary}>Leave circle</button>
+                </div>
+              </div>
+            )}
 
             <div className="circle-session-grid">
               <article className="card circle-study-card">
@@ -220,7 +256,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
                 <p className="muted small">{circleFinished ? 'Finished members remain here until they leave or admin ends the sitting.' : 'Finish when ready. Everyone gets a Dynamic Island update.'}</p>
               </article>
 
-              <article className="card circle-study-card circle-live-card">
+              <article id="circle-live-card" className="card circle-study-card circle-live-card">
                 <div className="kicker">Live circle</div>
                 <h3>Presence, nudges and check-ins</h3>
                 <div className="circle-live-members">

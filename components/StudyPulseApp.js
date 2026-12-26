@@ -9,6 +9,7 @@ import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } f
 import { buildDiagnosticReport, diagnosticSignature } from '../lib/diagnostic.js';
 import { sessionFocus } from '../lib/focus.js';
 import { circleMaterialStatus } from '../lib/circleMaterial.js';
+import { appendSessionOnce, circleCompletionSummary, needsEarlyFinishConfirm, shouldPromptAtTimeUp } from '../lib/circleFinish.js';
 import { freshIslandNotifications, notificationLabel, readSeenNotificationIds, rememberSeenNotificationIds } from '../lib/notifications.js';
 
 const KEY = 'studypulse-v2';
@@ -58,6 +59,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [sessionActive, setSessionActive] = useState(false);
   const [sessionMode, setSessionMode] = useState('solo');
   const [circleFinished, setCircleFinished] = useState(false);
+  const [circleCompletion, setCircleCompletion] = useState(null);
+  const [circleTimeUpPrompt, setCircleTimeUpPrompt] = useState(false);
+  const [completingSession, setCompletingSession] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now());
   const [explain, setExplain] = useState('');
   const [explainMode, setExplainMode] = useState('');
@@ -103,6 +107,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const seenCountdownRef = useRef('');
   const handledCountdownRef = useRef('');
   const handledEndedRef = useRef('');
+  const completingRef = useRef(false);
+  const timeUpHandledRef = useRef('');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search); const inviteCode = (params.get('join') || '').toUpperCase().replace(/[^A-Z0-9]/g,''); if (inviteCode) setJoinCode(inviteCode);
@@ -132,6 +138,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         sessionModeRef.current = runtime.sessionMode === 'circle' ? 'circle' : 'solo';
         setCircleFinished(Boolean(runtime.circleFinished));
         finishedRef.current = Boolean(runtime.circleFinished);
+        setCircleCompletion(runtime.circleCompletion || null);
+        setCircleTimeUpPrompt(Boolean(runtime.circleTimeUpPrompt));
         const staleLoading = runtime.explain === 'Loading your explanation…' || runtime.explainMode === 'Loading';
         setExplain(staleLoading ? '' : (runtime.explain || ''));
         setExplainMode(staleLoading ? '' : (runtime.explainMode || ''));
@@ -237,12 +245,12 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (!loaded || !runtimeLoaded) return;
     try {
       localStorage.setItem(RUNTIME_KEY, JSON.stringify({
-        timer, sessionActive, sessionMode, circleFinished, explain, explainMode, questionMode,
+        timer, sessionActive, sessionMode, circleFinished, circleCompletion, circleTimeUpPrompt, explain, explainMode, questionMode,
         question, picked, difficulty, answered, correctCount,
         explainKey: explainKeyRef.current, practiceKey: practiceKeyRef.current,
       }));
     } catch {}
-  }, [loaded, runtimeLoaded, timer, sessionActive, sessionMode, circleFinished, explain, explainMode, questionMode, question, picked, difficulty, answered, correctCount]);
+  }, [loaded, runtimeLoaded, timer, sessionActive, sessionMode, circleFinished, circleCompletion, circleTimeUpPrompt, explain, explainMode, questionMode, question, picked, difficulty, answered, correctCount]);
   useEffect(() => {
     if (!loaded) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -438,7 +446,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         setS(nextState); persistState(nextState);
         setCircleData(null); setMembers([]); setMessages([]); setServerResources([]);
         if (sessionModeRef.current === 'circle') { setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current = 'solo'; try { localStorage.removeItem(RUNTIME_KEY); } catch {} }
-        finishedRef.current = false; setCircleFinished(false);
+        finishedRef.current = false; setCircleFinished(false); setCircleCompletion(null); setCircleTimeUpPrompt(false);
         if (section !== 'circle') goTab('circle', nextState);
       }
       return result;
@@ -479,7 +487,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
             setIslandQueue(prev => [...prev, ...fresh.map(n => ({ ...n, code: s.circleCode }))]);
           }
           if (sessionModeRef.current === 'circle') { setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current = 'solo'; }
-          finishedRef.current = false; setCircleFinished(false);
+          finishedRef.current = false; setCircleFinished(false); setCircleCompletion(null); setCircleTimeUpPrompt(false);
           clearStaleCircle(d.deleted ? 'This circle was deleted by the admin.' : 'You were removed from this circle.');
           return;
         }
@@ -599,7 +607,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const nextState = { ...s, profile: null, joined: false };
     setS(nextState);
     persistState(nextState);
-    setMembers([]); setMessages([]); setServerResources([]); setCircleData(null); setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current='solo'; setCircleFinished(false); finishedRef.current = false;
+    setMembers([]); setMessages([]); setServerResources([]); setCircleData(null); setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current='solo'; setCircleFinished(false); finishedRef.current = false; setCircleCompletion(null); setCircleTimeUpPrompt(false);
     try { localStorage.removeItem(RUNTIME_KEY); } catch {}
     intentionalNavRef.current = '/index.html';
     window.location.assign('/index.html');
@@ -608,7 +616,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setNavOpen(false);
     try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); } catch {}
     setS(freshState());
-    setMembers([]); setMessages([]); setServerResources([]); setCircleData(null); setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current='solo'; setCircleFinished(false); finishedRef.current = false;
+    setMembers([]); setMessages([]); setServerResources([]); setCircleData(null); setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current='solo'; setCircleFinished(false); finishedRef.current = false; setCircleCompletion(null); setCircleTimeUpPrompt(false);
     setExplain(''); setQuestion(null); setAnswered([]); setCorrectCount(0);
     try { localStorage.removeItem(RUNTIME_KEY); } catch {}
     intentionalNavRef.current = '/index.html';
@@ -755,11 +763,11 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   }
   function startSession() {
     if (sessionActive && sessionModeRef.current === 'circle') { if (section !== 'circle') goTab('circle'); return; }
-    finishedRef.current = false; setCircleFinished(false);
+    finishedRef.current = false; setCircleFinished(false); setCircleCompletion(null); setCircleTimeUpPrompt(false);
     if (sessionActive) { if (section !== 'session') goTab('session'); return; }
     if (!s.plan) { goTab('diagnostic'); return; }
     const total = s.plan.minutes * 60;
-    const nextTimer = { endsAt: Date.now() + total * 1000, total, pausedLeft: null };
+    const nextTimer = { endsAt: Date.now() + total * 1000, total, pausedLeft: null, sessionId: 'sess-' + Date.now() };
     const startDifficulty = s.plan?.difficultyStart || 1;
     const firstQuestion = null;
     setTimer(nextTimer);
@@ -774,7 +782,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (!keepQuestion) { setQuestionMode(''); practiceRequestedRef.current = ''; }
     try {
       localStorage.setItem(RUNTIME_KEY, JSON.stringify({
-        timer: nextTimer, sessionActive: true, sessionMode: 'solo', circleFinished: false,
+        timer: nextTimer, sessionActive: true, sessionMode: 'solo', circleFinished: false, circleCompletion: null, circleTimeUpPrompt: false,
         explain: keepExplain ? explain : '', explainMode: keepExplain ? explainMode : '',
         questionMode: keepQuestion ? questionMode : '',
         question: keepQuestion ? question : firstQuestion, picked: null,
@@ -820,10 +828,11 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       if (section !== 'circle') goTab('circle');
       return;
     }
-    finishedRef.current = false; setCircleFinished(false);
+    finishedRef.current = false; setCircleFinished(false); setCircleCompletion(null); setCircleTimeUpPrompt(false);
+    timeUpHandledRef.current = '';
     const minutes = Math.max(1, Math.min(480, Number(circlePersonal.minutes) || 25));
     const total = minutes * 60;
-    const nextTimer = { endsAt: Date.now() + total * 1000, total, pausedLeft: null };
+    const nextTimer = { endsAt: Date.now() + total * 1000, total, pausedLeft: null, sessionId: 'sess-' + Date.now() };
     const startDifficulty = circlePersonal.intensity === 'deep' ? 2 : 1;
     setTimer(nextTimer);
     setSessionActive(true);
@@ -835,7 +844,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     up({ stuckAnswer: null, stuckMsg: '', reflectionAnalysis: null });
     try {
       localStorage.setItem(RUNTIME_KEY, JSON.stringify({
-        timer: nextTimer, sessionActive: true, sessionMode: 'circle', circleFinished: false,
+        timer: nextTimer, sessionActive: true, sessionMode: 'circle', circleFinished: false, circleCompletion: null, circleTimeUpPrompt: false,
         explain: '', explainMode: '', questionMode: '', question: null, picked: null,
         difficulty: startDifficulty, answered: [], correctCount: 0, explainKey: '', practiceKey: '',
       }));
@@ -962,58 +971,108 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setAnswered(prev => [...prev, question.q]);
     setDifficulty(nextDifficulty(difficulty, correct));
   }
-  async function completeSession() {
+  async function completeSession(options = {}) {
+    if (completingRef.current) return;
     if (!sessionActive) { if (section === 'circle') return; goTab('progress'); return; }
     const completingCircle = sessionModeRef.current === 'circle';
-    const elapsedSeconds = timer ? timer.total - rem : 0;
-    if (elapsedSeconds < 60 && answered.length === 0 && !window.confirm('This session is under 1 minute with no practice questions answered. Finish and save it to Progress anyway?')) return;
-    const totalQ = answered.length;
-    const score = totalQ ? Math.round((correctCount / totalQ) * 100) : null;
-    const record = {
-      id: 'sess-' + Date.now(), at: Date.now(), topic: completingCircle ? circleTopic : topic, course: completingCircle ? circleCourse : s.course,
-      minutes: timer ? Math.max(1, Math.round((timer.total - rem) / 60)) : (completingCircle ? circlePersonal.minutes : (s.plan?.minutes || 0)),
-      correct: correctCount, answered: totalQ, score,
-      energy: completingCircle ? circlePersonal.energy : s.energy, stress: s.stress, fuzzy: s.fuzzy, reflection: s.reflection,
-    };
-    const nextState = { ...s, sessionsList: [...s.sessionsList, record] };
-    setS(nextState);
-    finishedRef.current = completingCircle; setCircleFinished(completingCircle);
-    let backendSaved = false;
-    if (backendEnabled() && !backendDownRef.current) {
-      try {
-        await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
-        await backendMutation('study:completeSession', {
-          ...(completingCircle && s.joined && s.circleCode ? { code: s.circleCode } : {}),
-          clientSessionId: record.id, course: record.course || '', topic: record.topic || '',
-          minutes: record.minutes, correct: record.correct, answered: record.answered,
-          ...(record.score != null ? { score: record.score } : {}),
-          energy: record.energy, stress: record.stress, fuzzy: record.fuzzy || '',
-          reflection: record.reflection || '', completedAt: record.at,
-        });
-        backendSaved = true;
-      } catch {
-        setCircleMsg('Session saved on this device. Backend sync will retry later.');
+    const elapsedSeconds = timer ? Math.max(0, timer.total - rem) : 0;
+    if (needsEarlyFinishConfirm({ elapsedSeconds, answered: answered.length, fromTimerZero: Boolean(options.fromTimerZero) })
+      && !window.confirm('This session is under 1 minute with no practice questions answered. Finish and save it to Progress anyway?')) return;
+    completingRef.current = true;
+    setCompletingSession(true);
+    try {
+      const totalQ = answered.length;
+      const score = totalQ ? Math.round((correctCount / totalQ) * 100) : null;
+      const record = {
+        id: timer?.sessionId || 'sess-' + Date.now(), at: Date.now(), topic: completingCircle ? circleTopic : topic, course: completingCircle ? circleCourse : s.course,
+        minutes: timer ? Math.max(1, Math.round(elapsedSeconds / 60)) : (completingCircle ? circlePersonal.minutes : (s.plan?.minutes || 0)),
+        correct: correctCount, answered: totalQ, score,
+        energy: completingCircle ? circlePersonal.energy : s.energy, stress: s.stress, fuzzy: s.fuzzy, reflection: s.reflection,
+      };
+      const nextState = { ...s, sessionsList: appendSessionOnce(s.sessionsList, record) };
+      setS(nextState);
+      persistState(nextState);
+      finishedRef.current = completingCircle; setCircleFinished(completingCircle); setCircleTimeUpPrompt(false);
+      let backendSaved = false;
+      let allFinished = false;
+      if (backendEnabled() && !backendDownRef.current) {
+        try {
+          await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+          const result = await backendMutation('study:completeSession', {
+            ...(completingCircle && s.joined && s.circleCode ? { code: s.circleCode } : {}),
+            clientSessionId: record.id, course: record.course || '', topic: record.topic || '',
+            minutes: record.minutes, correct: record.correct, answered: record.answered,
+            ...(record.score != null ? { score: record.score } : {}),
+            energy: record.energy, stress: record.stress, fuzzy: record.fuzzy || '',
+            reflection: record.reflection || '', completedAt: record.at,
+          });
+          backendSaved = true;
+          allFinished = Boolean(result?.allFinished);
+        } catch {
+          setCircleMsg('Session saved on this device. Backend sync will retry later.');
+        }
       }
-    }
-    setTimer(null); setSessionActive(false);
-    if (completingCircle) {
-      try { localStorage.setItem(RUNTIME_KEY, JSON.stringify({ timer: null, sessionActive: false, sessionMode: 'circle', circleFinished: true, explain, explainMode, questionMode, question, picked, difficulty, answered, correctCount, explainKey: explainKeyRef.current, practiceKey: practiceKeyRef.current })); } catch {}
-    } else {
-      setSessionMode('solo'); sessionModeRef.current = 'solo';
-      try { localStorage.removeItem(RUNTIME_KEY); } catch {}
-    }
-    if (completingCircle && s.joined && !backendSaved) {
-      await circleCall('message', { text: `${s.profile?.name || 'A student'} finished their session.`, kind: 'done' });
-    }
-    if (completingCircle) {
-      const noticeState = { ...nextState, circleNotice: 'Circle session finished. You are still in the circle. See who is focusing, encourage them, or leave when ready.' };
-      setS(noticeState); persistState(noticeState); setCircleMsg(noticeState.circleNotice);
-      if (section !== 'circle') goTab('circle', noticeState);
-      setTimeout(() => circleCall('heartbeat'), 50);
-    } else {
-      goTab('progress', nextState);
+      setTimer(null); setSessionActive(false);
+      if (completingCircle) {
+        const completion = circleCompletionSummary(record, { backendSaved, allFinished });
+        setCircleCompletion(completion);
+        try { localStorage.setItem(RUNTIME_KEY, JSON.stringify({ timer: null, sessionActive: false, sessionMode: 'circle', circleFinished: true, circleCompletion: completion, circleTimeUpPrompt: false, explain, explainMode, questionMode, question, picked, difficulty, answered, correctCount, explainKey: explainKeyRef.current, practiceKey: practiceKeyRef.current })); } catch {}
+      } else {
+        setSessionMode('solo'); sessionModeRef.current = 'solo';
+        try { localStorage.removeItem(RUNTIME_KEY); } catch {}
+      }
+      if (completingCircle && s.joined && !backendSaved) {
+        await circleCall('message', { text: `${s.profile?.name || 'A student'} finished their session.`, kind: 'done' });
+      }
+      if (completingCircle) {
+        const noticeState = { ...nextState, circleNotice: allFinished
+          ? 'Everyone finished. Your summary is saved. Stay, view progress, or leave. Admin can end the sitting to return everyone to setup.'
+          : 'Circle session finished. You are still in the circle. See who is focusing, encourage them, or leave when ready.' };
+        setS(noticeState); persistState(noticeState); setCircleMsg(noticeState.circleNotice);
+        if (section !== 'circle') goTab('circle', noticeState);
+        setTimeout(() => {
+          circleCall('heartbeat');
+          document.getElementById('circle-completion-summary')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      } else {
+        goTab('progress', nextState);
+      }
+    } finally {
+      completingRef.current = false;
+      setCompletingSession(false);
     }
   }
+  function stayInCircle() {
+    setCircleCompletion(null);
+    setCircleMsg('You are staying in the circle. Encourage or message people still focusing.');
+    setTimeout(() => scrollToId('circle-live-card'), 60);
+  }
+  function viewCircleProgress() {
+    persistState();
+    goTab('progress');
+  }
+  async function leaveCircleFromSummary() {
+    if (!window.confirm('Leave this circle?')) return;
+    await circleAction('circles:leaveCircle', {}, 'You left the circle.');
+  }
+
+  // Timer zero is an event, not a silent 00:00. With a reflection it saves
+  // at once. Without one it stops on a clear Reflect or Finish prompt.
+  useEffect(() => {
+    if (!loaded || !sessionActive || !timer || timer.pausedLeft != null || rem > 0 || completingRef.current) return;
+    const key = timer.sessionId || `${timer.endsAt}-${timer.total}`;
+    if (timeUpHandledRef.current === key) return;
+    timeUpHandledRef.current = key;
+    if (sessionModeRef.current === 'circle' && shouldPromptAtTimeUp({ reflection: s.reflection, fuzzy: s.fuzzy })) {
+      setTimer({ ...timer, pausedLeft: 0 });
+      setCircleTimeUpPrompt(true);
+      setCircleMsg('Time is up. Add one reflection line, or finish now. Your session has not been saved yet.');
+      setTimeout(() => document.getElementById('circle-time-up')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+      return;
+    }
+    completeSession({ fromTimerZero: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, sessionActive, timer, rem, s.reflection, s.fuzzy]);
 
   useEffect(() => {
     if (!loaded || !s.joined || !circleSession?.startTogetherAt) return;
@@ -1050,7 +1109,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     } catch {}
     if (!firstTime) return;
     if (sessionModeRef.current === 'circle' && (timerRef.current || sessionActiveRef.current || finishedRef.current)) {
-      setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current = 'solo'; finishedRef.current = false; setCircleFinished(false);
+      setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current = 'solo'; finishedRef.current = false; setCircleFinished(false); setCircleCompletion(null); setCircleTimeUpPrompt(false);
       try { localStorage.removeItem(RUNTIME_KEY); } catch {}
       const nextState = { ...stateRef.current, circleNotice: 'The admin ended the circle session. You are back in the circle.' };
       setS(nextState); persistState(nextState); setCircleMsg(nextState.circleNotice);
@@ -1273,7 +1332,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages, focus,
     matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg,
     diagScore, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, diagnosticClean, diagnosticSaved, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
-    msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, copied, setCopied, startSession, startCircleSession, sessionMode, circleFinished, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, circleMaterial, sharedMaterialText, completeSession,
+    msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, copied, setCopied, startSession, startCircleSession, sessionMode, circleFinished, circleCompletion, circleTimeUpPrompt, completingSession, stayInCircle, viewCircleProgress, leaveCircleFromSummary, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, circleMaterial, sharedMaterialText, completeSession,
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty,
     question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
     stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,

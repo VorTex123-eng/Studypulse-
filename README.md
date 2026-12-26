@@ -85,3 +85,8 @@ AI tools helped with planning, code and review. Eghosa understands the plan rule
 The app starts empty. There are no sample users, demo peers, preset topics, preset questions or fake progress.
 
 Your own material text stays on your device unless AI consent is on. Diagnostic sync sends metadata and a content hash only. The one exception is admin shared material: admin must explicitly tick share and save, then members can use that text. Turning sharing off and saving clears the shared copy.
+
+
+## Circle finish flow
+
+Finishing a Circle Session saves progress once, marks that member finished, notifies everyone else in the Dynamic Island, and shows a completion summary inside Circle. The finished member remains in the workspace, can see who is still focusing, encourage or message them, view progress, stay, or leave. Timer zero with a reflection saves automatically. Timer zero without a reflection or fuzzy point stops at 00:00 and prompts Reflect now or Finish now, with no silent save or notification. Everyone finishing does not kick members back to setup. Admin end returns everyone to setup and keeps the group and code. Admin delete exits everyone and invalidates the code.

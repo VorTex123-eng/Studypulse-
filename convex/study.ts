@@ -3,7 +3,7 @@ import { mutation, query } from "./_generated/server";
 import { guestAuthArgs, publicUser, requireMembership, requireUser } from "./lib/auth";
 import { boundedInt, boundedNumber, cleanCode, cleanLongText, cleanText } from "./lib/validation";
 import { planValidator } from "./schema";
-import { addActivity, effectiveCircleSessionState, endCircleSessionInternal, notifyCircleMembers } from "./circles";
+import { addActivity, notifyCircleMembers } from "./circles";
 
 export const saveDiagnostic = mutation({
   args: {
@@ -119,7 +119,14 @@ export const completeSession = mutation({
       .query("sessions")
       .withIndex("by_userId_and_clientSessionId", (q: any) => q.eq("userId", user._id).eq("clientSessionId", clientSessionId))
       .unique();
-    if (existing) return { id: existing._id, duplicate: true };
+    if (existing) {
+      const progress = await ctx.db.query("progress").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).unique();
+      return { id: existing._id, duplicate: true, allFinished: false, circleSessionEnded: false, progress: progress ? {
+        totalSessions: progress.totalSessions, totalMinutes: progress.totalMinutes,
+        totalCorrect: progress.totalCorrect, totalAnswered: progress.totalAnswered,
+        lastSessionAt: progress.lastSessionAt ?? null, updatedAt: progress.updatedAt,
+      } : null };
+    }
 
     let circleId;
     let circle: any = null;
@@ -164,9 +171,8 @@ export const completeSession = mutation({
       completedAt,
     });
 
-    let circleSessionEnded = false;
+    let allFinished = false;
     if (circleId && circle) {
-      const wasActive = effectiveCircleSessionState(circle) === "active" || effectiveCircleSessionState(circle) === "countdown";
       const presence = await ctx.db.query("presence")
         .withIndex("by_circleId_and_userId", (q: any) => q.eq("circleId", circleId).eq("userId", user._id))
         .unique();
@@ -180,15 +186,13 @@ export const completeSession = mutation({
       await ctx.db.insert("messages", { circleId, userId: user._id, kind: "done", text, createdAt: now });
       await notifyCircleMembers(ctx, circle, user, "session-finished", text, false);
       await addActivity(ctx, circleId, user._id, "finished", text);
-      if (wasActive) {
-        const members = await ctx.db.query("circleMembers").withIndex("by_circleId", (q: any) => q.eq("circleId", circleId)).collect();
-        const rows = await ctx.db.query("presence").withIndex("by_circleId", (q: any) => q.eq("circleId", circleId)).collect();
-        const byUser = new Map<string, any>(rows.map((row: any) => [row.userId, row]));
-        if (members.length > 0 && members.every((member: any) => byUser.get(member.userId)?.status === "finished")) {
-          await endCircleSessionInternal(ctx, circle, user, "all-finished");
-          circleSessionEnded = true;
-        }
-      }
+      const members = await ctx.db.query("circleMembers").withIndex("by_circleId", (q: any) => q.eq("circleId", circleId)).collect();
+      const rows = await ctx.db.query("presence").withIndex("by_circleId", (q: any) => q.eq("circleId", circleId)).collect();
+      const byUser = new Map<string, any>(rows.map((row: any) => [row.userId, row]));
+      allFinished = members.length > 0 && members.every((member: any) => byUser.get(member.userId)?.status === "finished");
+      // Finishing is personal. Even when everyone is done, members remain
+      // in the workspace with finished status until admin ends the sitting
+      // or each person leaves. Admin end and delete stay distinct actions.
     }
     const progress = await ctx.db.query("progress").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).unique();
     const progressValues = {
@@ -201,7 +205,7 @@ export const completeSession = mutation({
     };
     if (progress) await ctx.db.patch(progress._id, progressValues);
     else await ctx.db.insert("progress", { userId: user._id, ...progressValues });
-    return { id, duplicate: false, progress: progressValues, circleSessionEnded };
+    return { id, duplicate: false, progress: progressValues, allFinished, circleSessionEnded: false };
   },
 });
 
