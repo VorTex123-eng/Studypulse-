@@ -20,7 +20,9 @@ test('island queue keeps unread receiver notifications in order and skips seen/r
   );
   assert.deepEqual(freshIslandNotifications(notes, new Set(), { muted: true }), []);
   assert.equal(notificationLabel(notes[1]), 'Ada nudged you');
-  assert.equal(notificationLabel(notes[0]), 'Ada wants to start together');
+  assert.equal(notificationLabel(notes[0]), 'Ada is starting the circle session');
+  assert.equal(notificationLabel({ kind: 'session-finished', from: 'Ada' }), 'Ada finished their session');
+  assert.equal(notificationLabel({ kind: 'session-ended', from: 'Ada' }), 'Circle session ended');
 });
 
 test('seen island notifications persist across page loads', () => {

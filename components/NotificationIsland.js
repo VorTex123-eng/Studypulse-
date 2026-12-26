@@ -6,6 +6,9 @@ const KIND_MARK = {
   nudge: '↗',
   encourage: '♥',
   'start-together': '▶',
+  'start-cancelled': '×',
+  'session-finished': '✓',
+  'session-ended': '■',
 };
 
 export default function NotificationIsland({ queue, onDismiss, onJoin }) {
@@ -75,7 +78,7 @@ export default function NotificationIsland({ queue, onDismiss, onJoin }) {
         <div className="notification-island-avatar" aria-hidden="true">{initial}</div>
         <div className="notification-island-copy">
           <div className="notification-island-kicker">
-            <span>{active.kind === 'start-together' ? 'Start together' : active.kind === 'encourage' ? 'Encouragement' : 'Circle nudge'}</span>
+            <span>{{'start-together':'Start together','start-cancelled':'Start cancelled','session-finished':'Session finished','session-ended':'Circle session ended',encourage:'Encouragement'}[active.kind] || 'Circle nudge'}</span>
             {queue.length > 1 && <span className="notification-island-count">+{queue.length - 1} waiting</span>}
           </div>
           <b>{label}</b>
@@ -83,7 +86,7 @@ export default function NotificationIsland({ queue, onDismiss, onJoin }) {
         </div>
         <div className="notification-island-actions">
           <button type="button" className="notification-island-join" tabIndex={expanded ? 0 : -1} onClick={() => close('join')}>
-            Join
+            {active.kind === 'session-finished' || active.kind === 'session-ended' ? 'View circle' : 'Join'}
           </button>
           <button type="button" className="notification-island-dismiss" tabIndex={expanded ? 0 : -1} onClick={() => close('dismiss')} aria-label={`Dismiss notification from ${active.from || 'circle member'}`}>
             ×

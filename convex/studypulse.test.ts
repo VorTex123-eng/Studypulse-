@@ -124,6 +124,89 @@ describe("StudyPulse Convex Phase 1", () => {
     await t.mutation(api.circles.deleteCircle,{...tunde,code:"PACK34"});
     await expect(t.query(api.circles.getCircle,{...tunde,code:"PACK34"})).rejects.toThrow(/not found/);
   });
+
+  test("circle lifecycle admin countdown finish end delete and stale heartbeat", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.circles.createCircle, {
+      ...ada, code: "LIFE12", course: "CHM101", topic: "Atomic Theory",
+      sharedTargetMinutes: 25, intensity: "steady", name: "CHM101 Circle", capacity: 12,
+    });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "LIFE12" });
+
+    await expect(t.mutation(api.circles.startTogether, { ...tunde, code: "LIFE12", delaySeconds: 10 }))
+      .rejects.toThrow(/Only the circle admin/);
+    const started = await t.mutation(api.circles.startTogether, { ...ada, code: "LIFE12", delaySeconds: 10 });
+    expect(started.circleSessionState).toBe("countdown");
+    let circle = await t.query(api.circles.getCircle, { ...tunde, code: "LIFE12" });
+    expect(circle.circle.circleSessionState).toBe("countdown");
+    expect(circle.notifications[0].kind).toBe("start-together");
+    expect(circle.messages.some((m: any) => m.text.includes("starting the circle session in 10 seconds"))).toBe(true);
+
+    await expect(t.mutation(api.circles.cancelStartTogether, { ...tunde, code: "LIFE12" }))
+      .rejects.toThrow(/Only the circle admin/);
+    await t.mutation(api.circles.cancelStartTogether, { ...ada, code: "LIFE12" });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "LIFE12" });
+    expect(circle.circle.circleSessionState).toBe("idle");
+    expect(circle.notifications[0].kind).toBe("start-cancelled");
+
+    await t.mutation(api.circles.updateCircleSettings, {
+      ...ada, code: "LIFE12", name: "Chemistry Circle", course: "CHM 101", topic: "Periodicity",
+      sharedTargetMinutes: 35, intensity: "deep", capacity: 20, pinnedAnnouncement: "Phones silent",
+    });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "LIFE12" });
+    expect(circle.circle).toMatchObject({
+      name: "Chemistry Circle", course: "CHM 101", topic: "Periodicity",
+      sharedTargetMinutes: 35, intensity: "deep", capacity: 20, pinnedAnnouncement: "Phones silent",
+    });
+
+    await t.mutation(api.circles.startTogether, { ...ada, code: "LIFE12", delaySeconds: 5 });
+    await t.mutation(api.circles.heartbeat, { ...ada, code: "LIFE12", status: "focusing", topic: "Periodicity", progress: 20, checkin: "" });
+    await t.mutation(api.circles.heartbeat, { ...tunde, code: "LIFE12", status: "focusing", topic: "Periodicity", progress: 10, checkin: "" });
+    const finished = await t.mutation(api.study.completeSession, {
+      ...tunde, code: "LIFE12", clientSessionId: "life-tunde-1", course: "CHM 101", topic: "Periodicity",
+      minutes: 10, correct: 2, answered: 3, score: 67, energy: 3, stress: 2,
+      fuzzy: "Shielding", reflection: "Clearer", completedAt: Date.now(),
+    });
+    expect(finished.circleSessionEnded).toBe(false);
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "LIFE12" });
+    expect(circle.members.find((m: any) => m.name === "Tunde").status).toBe("finished");
+    expect(circle.notifications[0].kind).toBe("session-finished");
+    expect(circle.notifications[0].text).toContain("Tunde finished their session");
+
+    await expect(t.mutation(api.circles.endCircleSession, { ...tunde, code: "LIFE12" }))
+      .rejects.toThrow(/Only the circle admin/);
+    const ended = await t.mutation(api.circles.endCircleSession, { ...ada, code: "LIFE12" });
+    expect(ended.ended).toBe(true);
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "LIFE12" });
+    expect(circle.circle.circleSessionState).toBe("idle");
+    expect(circle.circle.startTogetherAt).toBeNull();
+    expect(circle.members.every((m: any) => m.status === "ready" && m.progress === 0)).toBe(true);
+    expect(circle.notifications[0].kind).toBe("session-ended");
+
+    await t.mutation(api.circles.resetCode, { ...ada, code: "LIFE12", newCode: "LIFE34" });
+    const heartbeat = await t.mutation(api.circles.heartbeat, {
+      ...tunde, code: "LIFE12", status: "ready", topic: "Periodicity", progress: 0, checkin: "",
+    });
+    expect(heartbeat).toMatchObject({ stale: false, code: "LIFE34" });
+    await expect(t.mutation(api.circles.joinCircle, { ...tunde, code: "LIFE12" }))
+      .rejects.toThrow(/not found/);
+
+    await t.mutation(api.circles.leaveCircle, { ...tunde, code: "LIFE34" });
+    const stale = await t.mutation(api.circles.heartbeat, {
+      ...tunde, code: "LIFE34", status: "ready", topic: "Periodicity", progress: 0, checkin: "",
+    });
+    expect(stale).toEqual({ stale: true, reason: "not-a-member" });
+
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "LIFE34" });
+    await t.mutation(api.circles.deleteCircle, { ...ada, code: "LIFE34" });
+    await expect(t.query(api.circles.getCircle, { ...tunde, code: "LIFE34" })).rejects.toThrow(/not found/);
+    const deletedHeartbeat = await t.mutation(api.circles.heartbeat, {
+      ...tunde, code: "LIFE34", status: "ready", topic: "Periodicity", progress: 0, checkin: "",
+    });
+    expect(deletedHeartbeat.stale).toBe(true);
+  });
   test("validation rejects bad codes and impossible scores", async () => {
     const t = convexTest(schema, modules);
     await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });

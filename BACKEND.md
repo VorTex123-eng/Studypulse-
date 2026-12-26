@@ -14,7 +14,15 @@ Do not reuse the Studypath Convex deployment.
 - `convex/schema.ts`: users, circles, circleMembers, presence, messages,
   resources, resourceMarks, diagnostics, materials, sessions and progress.
 - `convex/identity.ts`: guest identity creation and verification.
-- `convex/circles.ts`: create, join, heartbeat, messages and live circle query.
+- `convex/circles.ts`: create, join, stale-safe heartbeat, messages, live
+  circle query, admin settings, admin-only 10 second start countdown with
+  cancel, admin end-session reset, leave and delete. Admin controls shared
+  name, course, topic, target, intensity guidance, capacity and pinned
+  announcement. Each student keeps their own material, plan minutes and
+  plan intensity. Finishing notifies the circle and keeps the student in
+  the group with finished status. Ending a sitting resets countdown and
+  presence but keeps the group and code. Deleting removes memberships and
+  invalidates the code.
 - `convex/board.ts`: resources and helpful/resolved marks.
 - `convex/study.ts`: diagnostic, material metadata, idempotent completed
   sessions, progress aggregate and merged user state.

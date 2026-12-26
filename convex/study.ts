@@ -3,7 +3,7 @@ import { mutation, query } from "./_generated/server";
 import { guestAuthArgs, publicUser, requireMembership, requireUser } from "./lib/auth";
 import { boundedInt, boundedNumber, cleanCode, cleanLongText, cleanText } from "./lib/validation";
 import { planValidator } from "./schema";
-import { addActivity } from "./circles";
+import { addActivity, effectiveCircleSessionState, endCircleSessionInternal, notifyCircleMembers } from "./circles";
 
 export const saveDiagnostic = mutation({
   args: {
@@ -122,11 +122,24 @@ export const completeSession = mutation({
     if (existing) return { id: existing._id, duplicate: true };
 
     let circleId;
+    let circle: any = null;
     if (args.code) {
-      const circle = await ctx.db.query("circles").withIndex("by_code", (q: any) => q.eq("code", cleanCode(args.code))).unique();
-      if (!circle || circle.archivedAt) throw new ConvexError("Circle code was not found");
-      await requireMembership(ctx, circle._id, user._id);
-      circleId = circle._id;
+      try {
+        circle = await ctx.db.query("circles").withIndex("by_code", (q: any) => q.eq("code", cleanCode(args.code))).unique();
+        if (!circle) {
+          circle = await ctx.db.query("circles").withIndex("by_previousCode", (q: any) => q.eq("previousCode", cleanCode(args.code))).unique();
+        }
+        if (!circle || circle.archivedAt) throw new ConvexError("Circle code was not found");
+        await requireMembership(ctx, circle._id, user._id);
+        circleId = circle._id;
+      } catch (error: any) {
+        const message = String(error?.message || error || "");
+        if (!/join this circle first|circle code was not found/i.test(message)) throw error;
+        // The sitting still counts if the circle was deleted or membership
+        // went stale while the student was focusing.
+        circle = null;
+        circleId = undefined;
+      }
     }
     const answered = boundedInt(args.answered, 0, 500, "Answered questions");
     const correct = boundedInt(args.correct, 0, 500, "Correct questions");
@@ -151,7 +164,32 @@ export const completeSession = mutation({
       completedAt,
     });
 
-    if(circleId)await addActivity(ctx,circleId,user._id,"finished",`finished a ${minutes} minute session`);
+    let circleSessionEnded = false;
+    if (circleId && circle) {
+      const wasActive = effectiveCircleSessionState(circle) === "active" || effectiveCircleSessionState(circle) === "countdown";
+      const presence = await ctx.db.query("presence")
+        .withIndex("by_circleId_and_userId", (q: any) => q.eq("circleId", circleId).eq("userId", user._id))
+        .unique();
+      const presenceValues = {
+        status: "finished", topic: cleanText(args.topic, 100, "Topic"), progress: 100,
+        checkin: presence?.checkin ?? "", lastSeenAt: now, updatedAt: now,
+      };
+      if (presence) await ctx.db.patch(presence._id, presenceValues);
+      else await ctx.db.insert("presence", { circleId, userId: user._id, ...presenceValues });
+      const text = `${user.name || "A student"} finished their session.`;
+      await ctx.db.insert("messages", { circleId, userId: user._id, kind: "done", text, createdAt: now });
+      await notifyCircleMembers(ctx, circle, user, "session-finished", text, false);
+      await addActivity(ctx, circleId, user._id, "finished", text);
+      if (wasActive) {
+        const members = await ctx.db.query("circleMembers").withIndex("by_circleId", (q: any) => q.eq("circleId", circleId)).collect();
+        const rows = await ctx.db.query("presence").withIndex("by_circleId", (q: any) => q.eq("circleId", circleId)).collect();
+        const byUser = new Map<string, any>(rows.map((row: any) => [row.userId, row]));
+        if (members.length > 0 && members.every((member: any) => byUser.get(member.userId)?.status === "finished")) {
+          await endCircleSessionInternal(ctx, circle, user, "all-finished");
+          circleSessionEnded = true;
+        }
+      }
+    }
     const progress = await ctx.db.query("progress").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).unique();
     const progressValues = {
       totalSessions: (progress?.totalSessions ?? 0) + 1,
@@ -163,7 +201,7 @@ export const completeSession = mutation({
     };
     if (progress) await ctx.db.patch(progress._id, progressValues);
     else await ctx.db.insert("progress", { userId: user._id, ...progressValues });
-    return { id, duplicate: false, progress: progressValues };
+    return { id, duplicate: false, progress: progressValues, circleSessionEnded };
   },
 });
 

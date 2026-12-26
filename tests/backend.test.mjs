@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { backendUnavailable, convexConfig, getGuestIdentity } from '../lib/backend.js';
+import { backendUnavailable, cleanBackendError, convexConfig, getGuestIdentity, isStaleCircleError } from '../lib/backend.js';
 
 test('Convex stays disabled without flag and valid URL', () => {
   assert.equal(convexConfig({}).enabled, false);
@@ -40,4 +40,11 @@ test('guest identity is stable on the device and high entropy', () => {
   assert.deepEqual(second, first);
   assert.match(first.guestId, /^guest_[a-f0-9]{24}$/);
   assert.match(first.guestToken, /^[a-f0-9]{64}$/);
+});
+
+test('raw Convex errors are cleaned and stale circle errors are detected', () => {
+  const raw = new Error('[Request ID: abc] Server Error Uncaught ConvexError: Join this circle first Called by client');
+  assert.equal(isStaleCircleError(raw), true);
+  assert.equal(cleanBackendError(raw), 'That circle is no longer active for this account. Join again with a current code.');
+  assert.equal(cleanBackendError(new Error('ConvexError: Only the circle admin can do that')), 'Only the circle admin can do that');
 });

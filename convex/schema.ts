@@ -65,8 +65,13 @@ export default defineSchema({
     name: v.optional(v.string()),
     capacity: v.optional(v.number()),
     pinnedAnnouncement: v.optional(v.string()),
-    startTogetherAt: v.optional(v.number()),
-    startTogetherBy: v.optional(v.id("users")),
+    startTogetherAt: v.optional(v.union(v.number(), v.null())),
+    startTogetherBy: v.optional(v.union(v.id("users"), v.null())),
+    previousCode: v.optional(v.string()),
+    circleSessionId: v.optional(v.union(v.string(), v.null())),
+    circleSessionState: v.optional(v.union(v.literal("idle"), v.literal("countdown"), v.literal("active"), v.literal("ended"))),
+    circleSessionEndedAt: v.optional(v.union(v.number(), v.null())),
+    circleSessionEndedBy: v.optional(v.union(v.id("users"), v.null())),
     ownerId: v.id("users"),
     course: v.string(),
     topic: v.string(),
@@ -77,6 +82,7 @@ export default defineSchema({
     archivedAt: v.optional(v.number()),
   })
     .index("by_code", ["code"])
+    .index("by_previousCode", ["previousCode"])
     .index("by_ownerId", ["ownerId"]),
 
   circleMembers: defineTable({
@@ -144,7 +150,7 @@ export default defineSchema({
 
   notifications: defineTable({
     circleId: v.id("circles"), fromUserId: v.id("users"), toUserId: v.id("users"),
-    kind: v.union(v.literal("nudge"), v.literal("encourage"), v.literal("start-together")),
+    kind: v.union(v.literal("nudge"), v.literal("encourage"), v.literal("start-together"), v.literal("start-cancelled"), v.literal("session-finished"), v.literal("session-ended")),
     text: v.string(), readAt: v.optional(v.number()), createdAt: v.number(),
   }).index("by_toUserId_and_createdAt", ["toUserId", "createdAt"])
     .index("by_circleId_and_createdAt", ["circleId", "createdAt"])
