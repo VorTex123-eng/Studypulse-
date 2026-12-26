@@ -1,8 +1,9 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { SegmentedControl, PillStepper, SCALE_LABELS } from '../controls.js';
 // Circle page. Route file: app/circle/page.js
 // Visual identity: a dark room. Members orbit the room code.
-export default function CirclePage({ s, up, topic, summary, peerCount, allMembers, messages, msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, createCircle, joinCode, setJoinCode, joinCircle, copied, setCopied, circleMsg, setCircleMsg, startSession }) {
+export default function CirclePage({ s, up, topic, summary, peerCount, allMembers, messages, msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, createCircle, joinCode, setJoinCode, joinCircle, copied, setCopied, circleMsg, setCircleMsg, startCircleSession, sessionMode, circleFinished, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, sharedMaterialText, completeSession, timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, questionMode, analyseReflection, aiBusy }) {
   const circle = circleData?.circle || {};
   const isAdmin = Boolean(circleData?.me?.isAdmin);
   const displayName = circle.name || s.circleName || `${circle.course || s.course || 'Study'} Circle`;
@@ -11,6 +12,8 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
   const inviteUrl = typeof window !== 'undefined' && s.circleCode ? `${window.location.origin}/circle.html?join=${s.circleCode}` : '';
   const inviteText = `Join my StudyPulse circle ${displayName} for ${sharedCourse} ${sharedTopic}. Room code: ${s.circleCode}. ${inviteUrl}`;
   const [settings, setSettings] = useState({ name:'', course:'', topic:'', sharedTargetMinutes:25, intensity:'steady', capacity:12, pinnedAnnouncement:'' });
+  const [shareMaterial, setShareMaterial] = useState(false);
+  const shareDirtyRef = useRef(false);
   const settingsDirtyRef = useRef(false);
   const settingsServerKeyRef = useRef('');
   const editSettings = (patch) => { settingsDirtyRef.current = true; setSettings(prev => ({ ...prev, ...patch })); };
@@ -22,6 +25,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
     const serverKey = `${circle.code}|${circle.updatedAt || ''}|${circle.name || ''}|${circle.course || ''}|${circle.topic || ''}|${circle.sharedTargetMinutes || ''}|${circle.intensity || ''}|${circle.capacity || ''}|${circle.pinnedAnnouncement || ''}`;
     if (settingsServerKeyRef.current === serverKey) return;
     settingsServerKeyRef.current = serverKey;
+    if (!shareDirtyRef.current) setShareMaterial(Boolean(circle.sharedMaterialText));
     if (settingsDirtyRef.current) return;
     setSettings({name:circle.name||'',course:circle.course||s.course||'',topic:circle.topic||topic||'',sharedTargetMinutes:circle.sharedTargetMinutes||25,intensity:circle.intensity||'steady',capacity:circle.capacity||12,pinnedAnnouncement:circle.pinnedAnnouncement||''});
   },[circleData?.circle?.code,circleData?.circle?.updatedAt,circleData?.circle?.name,circleData?.circle?.course,circleData?.circle?.topic,circleData?.circle?.sharedTargetMinutes,circleData?.circle?.intensity,circleData?.circle?.capacity,circleData?.circle?.pinnedAnnouncement]);
@@ -35,6 +39,9 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
   const recentMessages = [...messages].filter(m => (m.at || 0) >= weekAgo).sort((a,b)=>(b.at||0)-(a.at||0));
   const archivedMessageCount = messages.length - recentMessages.length;
   const visibleMessages = showAllCheckins ? recentMessages : recentMessages.slice(0, 3);
+  const wordCount = (text) => String(text || '').trim() ? String(text).trim().split(/\s+/).length : 0;
+  const inCircleTimer = sessionActive && sessionMode === 'circle';
+  const plannedMmss = `${String(Math.floor((circlePersonal.minutes || 25)) ).padStart(2, '0')}:00`;
   return (
     <div className="section-page circle-page">
       <header className="page-hero circle-hero">
@@ -43,7 +50,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
           <div>
             <div className="page-eyebrow light">Your people</div>
             <h1>Circle</h1>{s.joined && <p className="circle-display-name">{displayName}</p>}
-            <p className="room-identity">{sharedCourse}{sharedTopic ? ` · ${sharedTopic}` : ''}</p><p className="muted small">Admin sets shared circle settings. Your material, time and intensity stay personal.</p><p className="page-purpose">Start together. See who is here, who is studying and who finished.</p><p className="shared-target"><span>Shared target</span><b>{circle.sharedTargetMinutes ? `${circle.sharedTargetMinutes} min · ${circle.intensity || s.plan?.intensity || 'steady'}` : (topic || 'Choose a topic')}</b>{s.circleCode && <small>Code {s.circleCode} · {allMembers.length} member{allMembers.length===1?'':'s'}</small>}</p>
+            <p className="room-identity">{sharedCourse}{sharedTopic ? ` · ${sharedTopic}` : ''}</p><p className="muted small">Admin sets the shared course, topic and target. Your time, energy, intensity and material choice stay personal.</p><p className="page-purpose">Set up here. Start together here. Read, ask, practise and finish without leaving Circle.</p><p className="shared-target"><span>Shared target</span><b>{circle.sharedTargetMinutes ? `${circle.sharedTargetMinutes} min · ${circle.intensity || s.plan?.intensity || 'steady'}` : (topic || 'Choose a topic')}</b>{s.circleCode && <small>Code {s.circleCode} · {allMembers.length} member{allMembers.length===1?'':'s'}</small>}</p>
             <div className="circle-hero-stats" aria-label="Circle status">
               <div><b>{allMembers.length}</b><span>in the room</span></div>
               <div><b>{peerCount}</b><span>classmates</span></div>
@@ -72,9 +79,162 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
 
       <section className="page-section circle-content">
         {circle.pinnedAnnouncement && <div className="card pinned-announcement"><span>Pinned by admin</span><b>{circle.pinnedAnnouncement}</b></div>}
-        {circleSessionState === 'countdown' && <div className="card start-together"><b>Starting together in {countdown}s</b><span>Everyone moves to Session at zero with their own plan.</span>{isAdmin && <button className="btn ghost" onClick={() => circleAction('circles:cancelStartTogether', {}, 'Countdown cancelled. Your circle was notified.')}>Cancel countdown</button>}</div>}
-        {circleSessionState === 'active' && <div className="card start-together"><b>Circle session is active</b><span>Finished members stay here and can encourage people still focusing.</span><button className="btn lime" onClick={() => startSession()}>Join session</button>{isAdmin && <button className="btn ghost danger" onClick={() => confirmAction('End the circle session for everyone? The group and code will remain.', () => circleAction('circles:endCircleSession', {}, 'Circle session ended. Everyone was notified.'))}>End circle session</button>}</div>}
-        <div className="circle-layout">
+        {circleSessionState === 'countdown' && <div className="card start-together"><b>Circle Session starts here in {countdown}s</b><span>At zero this page transitions into Circle Session with your own setup.</span>{isAdmin && <button className="btn ghost" onClick={() => circleAction('circles:cancelStartTogether', {}, 'Countdown cancelled. Your circle was notified.')}>Cancel countdown</button>}</div>}
+        {circleSessionState === 'active' && <div className="card start-together"><b>Circle Session is active</b><span>Finished members stay here and can encourage people still focusing.</span>{!inCircleTimer && !circleFinished && <button className="btn lime" onClick={() => startCircleSession()}>Join circle session</button>}{isAdmin && <button className="btn ghost danger" onClick={() => confirmAction('End the circle session for everyone? The group and code will remain.', () => circleAction('circles:endCircleSession', {}, 'Circle session ended. Everyone was notified.'))}>End circle session</button>}</div>}
+        {s.joined && (
+          <section id="circle-personal-setup" className="card circle-personal-setup" aria-label="Your circle session setup">
+            <div className="circle-setup-head">
+              <div>
+                <div className="kicker">Your setup</div>
+                <h2>Before the admin starts</h2>
+                <p className="muted">Shared: {sharedCourse}{sharedTopic ? ` · ${sharedTopic}` : ''}{circle.sharedTargetMinutes ? ` · target ${circle.sharedTargetMinutes} min` : ''}. Personal choices below are yours only and save in realtime.</p>
+              </div>
+              <span className="pill lime">{circlePersonal.minutes} min · {circlePersonal.intensity}</span>
+            </div>
+            <div className="circle-personal-grid">
+              <div>
+                <PillStepper label="Your time" value={circlePersonal.minutes} unit=" min" min={5} max={90} step={5} presets={[10, 15, 25, 40, 60]} onChange={v => updateCirclePersonal({ minutes: v })} />
+                <SegmentedControl label="Your energy" value={circlePersonal.energy} labels={SCALE_LABELS.energy} onChange={v => updateCirclePersonal({ energy: v })} />
+                <div className="control-block">
+                  <div className="control-head"><span>Your intensity</span><b>{circlePersonal.intensity}</b></div>
+                  <div className="circle-choice-row" role="group" aria-label="Your intensity">
+                    {['gentle', 'steady', 'deep'].map(level => (
+                      <button key={level} type="button" className={circlePersonal.intensity === level ? 'selected' : ''} aria-pressed={circlePersonal.intensity === level} onClick={() => updateCirclePersonal({ intensity: level })}>{level}</button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div>
+                <div className="control-head"><span>Material for this circle session</span><b>{circleMaterialName}</b></div>
+                <div className="circle-material-choices" role="radiogroup" aria-label="Material choice">
+                  <button type="button" role="radio" aria-checked={circlePersonal.materialChoice === 'mine'} className={circlePersonal.materialChoice === 'mine' ? 'selected' : ''} onClick={() => updateCirclePersonal({ materialChoice: 'mine' })}>
+                    <b>Use my material</b><span>{wordCount(s.materialText) ? `${wordCount(s.materialText)} words from Diagnostic` : 'No material saved in Diagnostic yet'}</span>
+                  </button>
+                  <button type="button" role="radio" aria-checked={circlePersonal.materialChoice === 'admin'} disabled={!sharedMaterialText} className={circlePersonal.materialChoice === 'admin' ? 'selected' : ''} onClick={() => updateCirclePersonal({ materialChoice: 'admin' })}>
+                    <b>Use admin material</b><span>{sharedMaterialText ? `${circle.sharedMaterialName || 'Admin material'} · ${wordCount(sharedMaterialText)} words shared by admin` : 'Admin has not shared material'}</span>
+                  </button>
+                  <button type="button" role="radio" aria-checked={circlePersonal.materialChoice === 'change'} className={circlePersonal.materialChoice === 'change' ? 'selected' : ''} onClick={() => updateCirclePersonal({ materialChoice: 'change' })}>
+                    <b>Change material</b><span>{wordCount(circlePersonal.materialText) ? `${circlePersonal.materialName || 'Changed material'} · ${wordCount(circlePersonal.materialText)} words on this device` : 'Paste or upload different material for this sitting'}</span>
+                  </button>
+                </div>
+                {circlePersonal.materialChoice === 'change' && (
+                  <div className="circle-change-material">
+                    <label htmlFor="circle-change-material">Changed material</label>
+                    <textarea id="circle-change-material" rows="5" placeholder="Paste notes or past questions for this circle session." value={circlePersonal.materialText || ''} onChange={e => up({ circlePersonal: { ...circlePersonal, materialChoice: 'change', materialText: e.target.value, materialName: '', materialSource: 'paste' } })} />
+                    <label className="file-btn">Upload PDF / DOCX / TXT
+                      <input type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden onChange={e => { handleCircleMaterialFile(e.target.files?.[0]); e.target.value = ''; }} />
+                    </label>
+                    <p className="muted small">Changed material stays on this device. It is not shared with the circle.</p>
+                  </div>
+                )}
+                <label className="ai-consent circle-ai-consent">
+                  <input type="checkbox" checked={Boolean(s.aiConsent)} onChange={e => up({ aiConsent: e.target.checked })} />
+                  <span><b>Use AI with the chosen material.</b> An excerpt goes to Gemini through our server for Stuck help and practice. Admin material is visible to circle members because the admin explicitly shared it. Your own and changed material stay on this device unless this AI consent is on.</span>
+                </label>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {s.joined && circleSessionState === 'active' && (
+          <section id="circle-session-workspace" className="circle-session-workspace" aria-label="Circle Session">
+            <div className="circle-session-head">
+              <div>
+                <div className="kicker light-kicker">Circle Session · inside Circle</div>
+                <h2>{circleFinished ? 'You finished. Stay with your people.' : inCircleTimer ? 'Read together. Finish together.' : 'Join when ready.'}</h2>
+                <p>{sharedCourse}{sharedTopic ? ` · ${sharedTopic}` : ''} · {circleMaterialName} · your {circlePersonal.minutes} min, {circlePersonal.intensity} setup</p>
+              </div>
+              <div className="circle-session-timer" aria-label={inCircleTimer ? `Time left ${mmss}` : `Planned ${plannedMmss}`}>
+                <b>{inCircleTimer ? mmss : circleFinished ? 'Done' : plannedMmss}</b>
+                <span>{timer?.pausedLeft != null ? 'Paused' : inCircleTimer ? 'time left' : circleFinished ? 'finished' : 'your time'}</span>
+                <i><em style={{ width: `${circleFinished ? 100 : myProgress}%` }} /></i>
+              </div>
+            </div>
+            <div className="circle-session-actions">
+              {!inCircleTimer && !circleFinished && <button className="btn lime" onClick={() => startCircleSession()}>Start my circle session</button>}
+              {inCircleTimer && timer?.pausedLeft == null && <button className="btn ghost" onClick={() => setTimer({ ...timer, pausedLeft: rem })}>Pause</button>}
+              {inCircleTimer && timer?.pausedLeft != null && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
+              {inCircleTimer && <button className="btn" onClick={() => completeSession()}>Finish circle session</button>}
+              {isAdmin && <button className="btn ghost danger" onClick={() => confirmAction('End the circle session for everyone? The group and code will remain.', () => circleAction('circles:endCircleSession', {}, 'Circle session ended. Everyone was notified.'))}>End for everyone</button>}
+            </div>
+
+            <div className="circle-session-grid">
+              <article className="card circle-study-card">
+                <div className="kicker">1 · Read</div>
+                <h3>Read the chosen material</h3>
+                <p className="muted small">Open your book, notes or PDF. This room keeps your people, timer and help together. It does not replace the material.</p>
+                <div className="stuck-box">
+                  <label htmlFor="circle-stuck">Stuck? Type or paste the exact part</label>
+                  <textarea id="circle-stuck" rows="4" maxLength="1200" placeholder="Paste the line, formula or question you do not understand." value={s.stuckInput || ''} onChange={e => up({ stuckInput: e.target.value, stuckMsg: '' })} />
+                  <p className="muted small">Explain this answers only from {circleMaterialName}. It will say so if that material does not cover it.</p>
+                  {!s.aiConsent && <p className="stuck-state" role="status">AI consent is off in your setup above.</p>}
+                  {s.aiConsent && wordCount(circleMaterialText) < 20 && <p className="stuck-state" role="status">Chosen material is too short or missing. Change it in your setup above.</p>}
+                  <button type="button" className="btn lime stuck-button" disabled={stuckBusy || !(s.stuckInput || '').trim()} onClick={explainStuck}>{stuckBusy ? 'Explaining from chosen material…' : 'Explain this'}</button>
+                  {s.stuckMsg && <p className="stuck-msg" role="status">{s.stuckMsg}</p>}
+                  {s.stuckAnswer?.text && <div className="ai-result stuck-answer" role="status"><span className="pill lime">{s.stuckAnswer.mode}</span>{s.stuckAnswer.forText && <p className="stuck-for">For: {s.stuckAnswer.forText}</p>}<p>{s.stuckAnswer.text}</p>{s.stuckAnswer.trap && <p>Watch out: {s.stuckAnswer.trap}</p>}</div>}
+                </div>
+                <div className="weak-starter">
+                  <div className="kicker">Weak parts starter</div>
+                  <p className="session-explain">{explain || (explainLoading ? 'Loading your weak parts starter…' : s.aiConsent ? 'Your starter is being made from the chosen material.' : 'Turn on AI consent in setup to make a starter.')}</p>
+                  {explainMode && <span className="pill">{explainMode}</span>}
+                </div>
+              </article>
+
+              <article className="card circle-study-card">
+                <div className="kicker">2 · Practice · difficulty {difficulty}/3</div>
+                <h3>Prove it to yourself</h3>
+                {question ? <>
+                  <p className="practice-question"><b>{question.q}</b></p>
+                  <div className="practice-options">{question.options.map((o, i) => (
+                    <button key={i} disabled={!inCircleTimer} className={`opt ${picked != null && i === question.answer ? 'right' : picked === i ? 'wrong' : ''}`} onClick={() => answer(i)}>{o}</button>
+                  ))}</div>
+                  {picked != null && <><p role="status">{picked === question.answer ? 'Correct. ' : 'Not quite. '}{question.why}</p><button className="btn" onClick={() => nextQuestion(difficulty, answered)}>Next question</button></>}
+                  <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
+                  {questionMode && <span className="pill">{aiBusy === 'practice' ? 'Making next question…' : questionMode}</span>}
+                </> : <p className="muted">{s.aiConsent && wordCount(circleMaterialText) >= 20 ? 'Your first practice question is being made from the chosen material.' : 'Practice questions come only from the chosen material with AI consent on.'}</p>}
+                {question && !inCircleTimer && !circleFinished && <p className="muted small">Question ready. Start your circle session to answer it.</p>}
+              </article>
+
+              <article className="card circle-study-card">
+                <div className="kicker">3 · Reflect</div>
+                <h3>Leave a trail</h3>
+                <label htmlFor="circle-fuzzy">What still feels fuzzy?</label>
+                <textarea id="circle-fuzzy" rows="3" placeholder="The part I still cannot explain without notes." value={s.fuzzy} onChange={e => up({ fuzzy: e.target.value })} />
+                <label htmlFor="circle-reflection">One line you will remember</label>
+                <textarea id="circle-reflection" rows="3" placeholder="The rule in my own words." value={s.reflection} onChange={e => up({ reflection: e.target.value })} />
+                <button type="button" className="btn ghost" disabled={aiBusy === 'reflection' || (!s.reflection.trim() && !s.fuzzy.trim())} onClick={analyseReflection}>{aiBusy === 'reflection' ? 'Reading your reflection…' : 'Analyse my reflection'}</button>
+                {s.reflectionAnalysis && <div className="ai-result" role="status"><span className="pill lime">{s.reflectionAnalysis.mode}</span><p>{s.reflectionAnalysis.analysis}</p>{s.reflectionAnalysis.nextFocus && <p>Next focus: <b>{s.reflectionAnalysis.nextFocus}</b></p>}</div>}
+                <p className="muted small">{circleFinished ? 'Finished members remain here until they leave or admin ends the sitting.' : 'Finish when ready. Everyone gets a Dynamic Island update.'}</p>
+              </article>
+
+              <article className="card circle-study-card circle-live-card">
+                <div className="kicker">Live circle</div>
+                <h3>Presence, nudges and check-ins</h3>
+                <div className="circle-live-members">
+                  {allMembers.map(m => (
+                    <div className="circle-live-member" key={m.id}>
+                      <span className="avatar">{m.name[0]}</span>
+                      <div><b>{m.name}</b><small>{m.status} · {m.progress}%{m.setup?.minutes ? ` · ${m.setup.minutes} min` : ''}{m.setup?.materialChoice ? ` · ${m.setup.materialChoice} material` : ''}</small><i><em style={{ width: `${m.progress}%` }} /></i></div>
+                      {s.joined && !m.name.includes('(you)') && <div className="circle-live-actions">
+                        <button className="btn ghost small-btn" onClick={async () => { await circleCall('message', { text: `${m.name}, keep going. You are close.`, kind: 'encourage', targetUserId: m.id }); setCircleMsg(`Encouragement sent to ${m.name}.`); }}>Encourage</button>
+                        <button className="btn ghost small-btn" onClick={async () => { await circleCall('message', { text: `${m.name}, still with us? Start when ready.`, kind: 'nudge', targetUserId: m.id }); setCircleMsg(`Nudge sent to ${m.name}.`); }}>Nudge</button>
+                      </div>}
+                    </div>
+                  ))}
+                </div>
+                <label htmlFor="circle-session-message">Message everyone</label>
+                <input id="circle-session-message" placeholder="Still with us? Two minutes to the break." value={msgText} onChange={e => setMsgText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && msgText.trim()) { circleCall('message', { text: msgText }); setMsgText(''); } }} />
+                <button className="btn" disabled={!msgText.trim()} onClick={async () => { await circleCall('message', { text: msgText }); setMsgText(''); }}>Send to circle</button>
+                <div className="circle-live-feed">
+                  {recentMessages.slice(0, 3).map(m => <div className="msg" key={m.id}><b>{m.from}</b><br />{m.text}</div>)}
+                  {recentActivity.slice(0, 2).map(a => <div className="msg" key={a.id}><b>{a.from}</b> <span className="muted small">{a.kind}</span><br />{a.text}</div>)}
+                </div>
+              </article>
+            </div>
+          </section>
+        )}
+
+        <div className="circle-layout" id="circle-setup">
           <div className="card circle-invite-card">{(circleMsg || s.circleNotice) && <p className="circle-msg" role="status">{circleMsg || s.circleNotice}</p>}
             <div className="kicker">Invite</div>
             {s.joined && s.circleCode ? <>
@@ -134,8 +294,8 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
               {isAdmin && circleSessionState === 'idle' && <button className="btn lime circle-action-primary" onClick={()=>circleAction('circles:startTogether',{delaySeconds:10},'Countdown started. Everyone in the circle can see it.')}>Start together in 10s</button>}
               {isAdmin && circleSessionState === 'countdown' && <button className="btn ghost circle-action-primary" onClick={()=>circleAction('circles:cancelStartTogether',{},'Countdown cancelled. Your circle was notified.')}>Cancel countdown</button>}
               {isAdmin && circleSessionState === 'active' && <button className="btn ghost danger circle-action-primary" onClick={()=>confirmAction('End the circle session for everyone? The group and code will remain.',()=>circleAction('circles:endCircleSession',{},'Circle session ended. Everyone was notified.'))}>End circle session</button>}
-              {!isAdmin && circleSessionState === 'idle' && <p className="muted small circle-action-primary">Waiting for the admin to start together. You can still start your own session.</p>}
-              {!isAdmin && circleSessionState === 'countdown' && <p className="muted small circle-action-primary">Admin started the countdown. You will move to Session at zero.</p>}
+              {!isAdmin && circleSessionState === 'idle' && <p className="muted small circle-action-primary">Waiting for the admin to start together. Set your personal time, energy, intensity and material below.</p>}
+              {!isAdmin && circleSessionState === 'countdown' && <p className="muted small circle-action-primary">Admin started the countdown. Circle Session opens on this page at zero.</p>}
               {!isAdmin && circleSessionState === 'active' && <p className="muted small circle-action-primary">Circle session is active. Finish, stay, encourage, or leave when ready.</p>}
               <button className="btn ghost" onClick={async()=>{if('Notification' in window){const p=await Notification.requestPermission();setCircleMsg(p==='granted'?'Browser notifications on.':'Browser notifications not granted. In-app toasts still work.');}else setCircleMsg('Browser notifications are not supported here. In-app toasts still work.');}}>Enable notifications</button>
               <button className="btn ghost" onClick={()=>circleAction('circles:setMuted',{muted:!circleData?.me?.muted},circleData?.me?.muted?'Notifications unmuted.':'Notifications muted.')}>{circleData?.me?.muted?'Unmute notifications':'Mute notifications'}</button>
@@ -150,7 +310,11 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
               <label>Shared intensity<select value={settings.intensity} onChange={e=>editSettings({intensity:e.target.value})}><option value="gentle">Gentle</option><option value="steady">Steady</option><option value="deep">Deep</option></select><small>Shared guidance only. Each student keeps their own plan intensity.</small></label>
               <label>Capacity<input type="number" min="2" max="50" value={settings.capacity} onChange={e=>editSettings({capacity:Number(e.target.value)})} /></label>
               <label>Pinned announcement<textarea value={settings.pinnedAnnouncement} onChange={e=>editSettings({pinnedAnnouncement:e.target.value})} /></label>
-              <div className="circle-settings-actions circle-admin-actions"><button className="btn circle-action-primary" onClick={async()=>{const result=await circleAction('circles:updateCircleSettings',settings,'Circle settings saved and shared with the circle.');if(result){settingsDirtyRef.current=false;settingsServerKeyRef.current='';}}}>Save settings</button>
+              <label className="ai-consent circle-share-material">
+                <input type="checkbox" checked={shareMaterial} onChange={e=>{shareDirtyRef.current=true;setShareMaterial(e.target.checked);}} />
+                <span><b>Share my saved material with this circle.</b> Only turn this on if you want every member to read and use it for Stuck help and practice. Saving settings sends the text to the circle backend. Turning it off and saving removes the shared copy. {wordCount(s.materialText) ? `${s.materialName || 'My material'} · ${wordCount(s.materialText)} words ready.` : 'No saved material in Diagnostic yet.'}</span>
+              </label>
+              <div className="circle-settings-actions circle-admin-actions"><button className="btn circle-action-primary" onClick={async()=>{const result=await circleAction('circles:updateCircleSettings',{...settings,shareMaterial,sharedMaterialText:shareMaterial?s.materialText:'',sharedMaterialName:s.materialName||'Admin material'},shareMaterial?'Circle settings and shared material saved. Members were notified if the material changed.':'Circle settings saved. Shared material is off.');if(result){settingsDirtyRef.current=false;shareDirtyRef.current=false;settingsServerKeyRef.current='';}}}>Save settings</button>
               <button className="btn ghost" onClick={()=>confirmAction('Reset invite code? Old code will stop working.',async()=>{const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';const code=Array.from({length:6},()=>chars[Math.floor(Math.random()*chars.length)]).join('');await circleAction('circles:resetCode',{newCode:code},`Invite code reset to ${code}.`);})}>Reset invite code</button>
               <button className="btn ghost danger" onClick={()=>confirmAction('Delete this circle for everyone?',()=>circleAction('circles:deleteCircle',{},'Circle deleted.'))}>Delete circle</button></div>
             </div>}

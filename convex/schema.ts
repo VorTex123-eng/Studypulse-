@@ -72,6 +72,10 @@ export default defineSchema({
     circleSessionState: v.optional(v.union(v.literal("idle"), v.literal("countdown"), v.literal("active"), v.literal("ended"))),
     circleSessionEndedAt: v.optional(v.union(v.number(), v.null())),
     circleSessionEndedBy: v.optional(v.union(v.id("users"), v.null())),
+    sharedMaterialText: v.optional(v.union(v.string(), v.null())),
+    sharedMaterialName: v.optional(v.union(v.string(), v.null())),
+    sharedMaterialBy: v.optional(v.union(v.id("users"), v.null())),
+    sharedMaterialAt: v.optional(v.union(v.number(), v.null())),
     ownerId: v.id("users"),
     course: v.string(),
     topic: v.string(),
@@ -90,6 +94,11 @@ export default defineSchema({
     userId: v.id("users"),
     role: v.union(v.literal("owner"), v.literal("member")),
     muted: v.optional(v.boolean()),
+    personalMinutes: v.optional(v.number()),
+    personalEnergy: v.optional(v.number()),
+    personalIntensity: v.optional(v.string()),
+    materialChoice: v.optional(v.union(v.literal("mine"), v.literal("admin"), v.literal("change"))),
+    personalSetupUpdatedAt: v.optional(v.number()),
     joinedAt: v.number(),
     lastSeenAt: v.number(),
   })
@@ -150,7 +159,7 @@ export default defineSchema({
 
   notifications: defineTable({
     circleId: v.id("circles"), fromUserId: v.id("users"), toUserId: v.id("users"),
-    kind: v.union(v.literal("nudge"), v.literal("encourage"), v.literal("start-together"), v.literal("start-cancelled"), v.literal("session-finished"), v.literal("session-ended")),
+    kind: v.union(v.literal("nudge"), v.literal("encourage"), v.literal("start-together"), v.literal("start-cancelled"), v.literal("session-finished"), v.literal("session-ended"), v.literal("member-joined"), v.literal("member-left"), v.literal("member-removed"), v.literal("circle-deleted"), v.literal("material-shared")),
     text: v.string(), readAt: v.optional(v.number()), createdAt: v.number(),
   }).index("by_toUserId_and_createdAt", ["toUserId", "createdAt"])
     .index("by_circleId_and_createdAt", ["circleId", "createdAt"])

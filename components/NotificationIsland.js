@@ -9,6 +9,11 @@ const KIND_MARK = {
   'start-cancelled': '×',
   'session-finished': '✓',
   'session-ended': '■',
+  'member-joined': '+',
+  'member-left': '←',
+  'member-removed': '×',
+  'circle-deleted': '×',
+  'material-shared': '▦',
 };
 
 export default function NotificationIsland({ queue, onDismiss, onJoin }) {
@@ -78,7 +83,7 @@ export default function NotificationIsland({ queue, onDismiss, onJoin }) {
         <div className="notification-island-avatar" aria-hidden="true">{initial}</div>
         <div className="notification-island-copy">
           <div className="notification-island-kicker">
-            <span>{{'start-together':'Start together','start-cancelled':'Start cancelled','session-finished':'Session finished','session-ended':'Circle session ended',encourage:'Encouragement'}[active.kind] || 'Circle nudge'}</span>
+            <span>{{'start-together':'Start together','start-cancelled':'Start cancelled','session-finished':'Session finished','session-ended':'Circle session ended','member-joined':'Member joined','member-left':'Member left','member-removed':'Circle update','circle-deleted':'Circle deleted','material-shared':'Shared material',encourage:'Encouragement',nudge:'Circle nudge'}[active.kind] || 'Circle update'}</span>
             {queue.length > 1 && <span className="notification-island-count">+{queue.length - 1} waiting</span>}
           </div>
           <b>{label}</b>
@@ -86,7 +91,7 @@ export default function NotificationIsland({ queue, onDismiss, onJoin }) {
         </div>
         <div className="notification-island-actions">
           <button type="button" className="notification-island-join" tabIndex={expanded ? 0 : -1} onClick={() => close('join')}>
-            {active.kind === 'session-finished' || active.kind === 'session-ended' ? 'View circle' : 'Join'}
+            {active.kind === 'start-together' ? 'Open circle' : active.kind === 'circle-deleted' || active.kind === 'member-removed' ? 'Okay' : 'View circle'}
           </button>
           <button type="button" className="notification-island-dismiss" tabIndex={expanded ? 0 : -1} onClick={() => close('dismiss')} aria-label={`Dismiss notification from ${active.from || 'circle member'}`}>
             ×

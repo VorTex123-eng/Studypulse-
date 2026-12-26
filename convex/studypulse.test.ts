@@ -122,7 +122,7 @@ describe("StudyPulse Convex Phase 1", () => {
     await t.mutation(api.circles.resetCode,{...tunde,code:"PACK12",newCode:"PACK34"});
     await t.mutation(api.circles.leaveCircle,{...ada,code:"PACK34"});
     await t.mutation(api.circles.deleteCircle,{...tunde,code:"PACK34"});
-    await expect(t.query(api.circles.getCircle,{...tunde,code:"PACK34"})).rejects.toThrow(/not found/);
+    await expect(t.query(api.circles.getCircle,{...ada,code:"PACK34"})).rejects.toThrow(/Join this circle first/);
   });
 
   test("circle lifecycle admin countdown finish end delete and stale heartbeat", async () => {
@@ -201,12 +201,58 @@ describe("StudyPulse Convex Phase 1", () => {
 
     await t.mutation(api.circles.joinCircle, { ...tunde, code: "LIFE34" });
     await t.mutation(api.circles.deleteCircle, { ...ada, code: "LIFE34" });
-    await expect(t.query(api.circles.getCircle, { ...tunde, code: "LIFE34" })).rejects.toThrow(/not found/);
+    const deletedLife = await t.query(api.circles.getCircle, { ...tunde, code: "LIFE34" });
+    expect(deletedLife.deleted).toBe(true);
+    expect(deletedLife.notifications[0].kind).toBe("circle-deleted");
     const deletedHeartbeat = await t.mutation(api.circles.heartbeat, {
       ...tunde, code: "LIFE34", status: "ready", topic: "Periodicity", progress: 0, checkin: "",
     });
     expect(deletedHeartbeat.stale).toBe(true);
   });
+  test("circle session personal setup shared material and membership notifications", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "ROOM12", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "ROOM12" });
+    let circle = await t.query(api.circles.getCircle, { ...ada, code: "ROOM12" });
+    expect(circle.notifications[0].kind).toBe("member-joined");
+    expect(circle.circle.sharedMaterialText).toBe("");
+
+    await expect(t.mutation(api.circles.updateMyCircleSetup, { ...tunde, code: "ROOM12", minutes: 15, energy: 2, intensity: "gentle", materialChoice: "admin" }))
+      .rejects.toThrow(/not shared material/);
+    await expect(t.mutation(api.circles.updateCircleSettings, { ...tunde, code: "ROOM12", shareMaterial: true, sharedMaterialText: "x".repeat(200) }))
+      .rejects.toThrow(/Only the circle admin/);
+    const material = "Atomic radius decreases across a period because effective nuclear charge rises while shielding changes slowly. ".repeat(4);
+    await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "ROOM12", shareMaterial: true, sharedMaterialText: material, sharedMaterialName: "Periodicity notes" });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "ROOM12" });
+    expect(circle.circle.sharedMaterialText).toContain("Atomic radius");
+    expect(circle.circle.sharedMaterialName).toBe("Periodicity notes");
+    expect(circle.notifications[0].kind).toBe("material-shared");
+
+    await t.mutation(api.circles.updateMyCircleSetup, { ...ada, code: "ROOM12", minutes: 40, energy: 5, intensity: "deep", materialChoice: "mine" });
+    await t.mutation(api.circles.updateMyCircleSetup, { ...tunde, code: "ROOM12", minutes: 15, energy: 2, intensity: "gentle", materialChoice: "admin" });
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "ROOM12" });
+    expect(circle.me.setup).toMatchObject({ minutes: 40, energy: 5, intensity: "deep", materialChoice: "mine" });
+    expect(circle.members.find((m: any) => m.name === "Tunde").setup).toMatchObject({ minutes: 15, energy: 2, intensity: "gentle", materialChoice: "admin" });
+
+    await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "ROOM12", shareMaterial: false });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "ROOM12" });
+    expect(circle.circle.sharedMaterialText).toBe("");
+
+    await t.mutation(api.circles.leaveCircle, { ...tunde, code: "ROOM12" });
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "ROOM12" });
+    expect(circle.notifications[0].kind).toBe("member-left");
+    expect(circle.members.map((m: any) => m.name)).toEqual(["Ada"]);
+
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "ROOM12" });
+    await t.mutation(api.circles.deleteCircle, { ...ada, code: "ROOM12" });
+    const deleted = await t.query(api.circles.getCircle, { ...tunde, code: "ROOM12" });
+    expect(deleted.deleted).toBe(true);
+    expect(deleted.notifications[0].kind).toBe("circle-deleted");
+    expect(deleted.circle.sharedMaterialText).toBe("");
+  });
+
   test("validation rejects bad codes and impossible scores", async () => {
     const t = convexTest(schema, modules);
     await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });

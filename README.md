@@ -10,8 +10,8 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 
 1. **Diagnostic / Upload materials.** This is important, but it does not block the other pages. After sign-in, open it from the side drawer. Upload notes or past questions, add your course and topic, make a 10-question knowledge check from your material, submit it for a report with weak topics and a recommended intensity you can override, and say how your energy and time look today. StudyPulse uses that to adapt the plan and show the best next step. With AI consent on, Gemini makes the knowledge check from that same material.
 2. **Plan.** Simple rules set the session length and intensity. Low energy means a shorter session. High stress means a gentler one, with time to rest.
-3. **Circle.** Create a room code or join with one. Classmates can check in, share progress and start together.
-4. **Session.** Learn, practise, then write down what still feels fuzzy.
+3. **Circle.** Create a room code or join with one. Admin sets shared course, topic and target. Each member sets personal time, energy, intensity and material choice, then admin starts a 10 second countdown. Circle Session transitions inside `circle.html` with Read, Stuck, Practice, Reflect, presence, encourage, nudge, messages, check-ins and activity.
+4. **Session.** Solo sitting on its own page. Read, practise, then write down what still feels fuzzy.
 5. **Board.** Share past questions, notes and common mistakes. Say where you are stuck.
 6. **Progress.** Finished sessions build your streak and show your energy and stress over time.
 
@@ -84,4 +84,4 @@ AI tools helped with planning, code and review. Eghosa understands the plan rule
 
 The app starts empty. There are no sample users, demo peers, preset topics, preset questions or fake progress.
 
-Your material text stays on your device for now. Phase 1 diagnostic sync sends metadata and a content hash only, not the text.
+Your own material text stays on your device unless AI consent is on. Diagnostic sync sends metadata and a content hash only. The one exception is admin shared material: admin must explicitly tick share and save, then members can use that text. Turning sharing off and saving clears the shared copy.

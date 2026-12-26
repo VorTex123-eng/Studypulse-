@@ -17,12 +17,16 @@ Do not reuse the Studypath Convex deployment.
 - `convex/circles.ts`: create, join, stale-safe heartbeat, messages, live
   circle query, admin settings, admin-only 10 second start countdown with
   cancel, admin end-session reset, leave and delete. Admin controls shared
-  name, course, topic, target, intensity guidance, capacity and pinned
-  announcement. Each student keeps their own material, plan minutes and
-  plan intensity. Finishing notifies the circle and keeps the student in
-  the group with finished status. Ending a sitting resets countdown and
-  presence but keeps the group and code. Deleting removes memberships and
-  invalidates the code.
+  name, course, topic, target, intensity guidance, capacity, pinned
+  announcement and optional explicitly shared material. Each member saves
+  personal minutes, energy, intensity and material choice: own material,
+  admin shared material, or changed material kept on their device. Circle
+  Session transitions inside `circle.html`, distinct from solo Session.
+  Join, leave, remove, shared material, countdown, finish, admin end and
+  delete create Dynamic Island notifications. Finishing keeps the student
+  in the group with finished status. Ending a sitting resets countdown and
+  presence but keeps the group and code. Deleting removes memberships,
+  clears shared material and invalidates the code.
 - `convex/board.ts`: resources and helpful/resolved marks.
 - `convex/study.ts`: diagnostic, material metadata, idempotent completed
   sessions, progress aggregate and merged user state.
@@ -39,8 +43,10 @@ backend function verifies the token. Circle reads and writes also require
 membership. Session completion is idempotent by client session id.
 
 Material privacy: diagnostic sync sends material metadata and a content
-hash only. Material text stays on the device unless the student turns on
-AI consent, described in the LLM section below.
+hash only. Own and changed circle material stay on the device unless the
+student turns on AI consent. Admin material is different: the admin must
+tick the share control and save settings, which sends that text to Convex
+so members can read and use it. Turning sharing off and saving clears it.
 
 ## Redeploying functions after backend changes
 
