@@ -76,6 +76,7 @@ export default defineSchema({
     sharedMaterialName: v.optional(v.union(v.string(), v.null())),
     sharedMaterialBy: v.optional(v.union(v.id("users"), v.null())),
     sharedMaterialAt: v.optional(v.union(v.number(), v.null())),
+    sharedMaterialState: v.optional(v.union(v.literal("never"), v.literal("shared"), v.literal("off"))),
     ownerId: v.id("users"),
     course: v.string(),
     topic: v.string(),

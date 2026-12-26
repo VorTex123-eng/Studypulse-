@@ -8,6 +8,7 @@ import NotificationIsland from './NotificationIsland.js';
 import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } from '../lib/ai.js';
 import { buildDiagnosticReport, diagnosticSignature } from '../lib/diagnostic.js';
 import { sessionFocus } from '../lib/focus.js';
+import { circleMaterialStatus } from '../lib/circleMaterial.js';
 import { freshIslandNotifications, notificationLabel, readSeenNotificationIds, rememberSeenNotificationIds } from '../lib/notifications.js';
 
 const KEY = 'studypulse-v2';
@@ -78,6 +79,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [boardMsg, setBoardMsg] = useState('');
   const [circleMsg, setCircleMsg] = useState('');
   const [circleData, setCircleData] = useState(null);
+  const [backendDown, setBackendDown] = useState(false);
   const [islandQueue, setIslandQueue] = useState([]);
   const seenNotificationsRef = useRef(null);
   const [navOpen, setNavOpen] = useState(false);
@@ -317,9 +319,18 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     ...(s.circlePersonal || {}),
   };
   const sharedMaterialText = circleData?.circle?.sharedMaterialText || '';
-  const circleMaterialText = circlePersonal.materialChoice === 'admin'
-    ? sharedMaterialText
-    : circlePersonal.materialChoice === 'change' ? (circlePersonal.materialText || '') : (s.materialText || '');
+  const circleMaterial = circleMaterialStatus({
+    choice: circlePersonal.materialChoice,
+    ownText: s.materialText || '',
+    changedText: circlePersonal.materialText || '',
+    sharedText: sharedMaterialText,
+    sharedName: circleData?.circle?.sharedMaterialName || '',
+    sharedState: circleData?.circle?.sharedMaterialState,
+    circleLoaded: Boolean(circleData?.circle),
+    backendDown: backendDown || !backendEnabled(),
+    aiConsent: Boolean(s.aiConsent),
+  });
+  const circleMaterialText = circleMaterial.text;
   const circleMaterialName = circlePersonal.materialChoice === 'admin'
     ? (circleData?.circle?.sharedMaterialName || 'Admin material')
     : circlePersonal.materialChoice === 'change' ? (circlePersonal.materialName || 'Changed material') : (s.materialName || 'My material');
@@ -379,7 +390,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         }
         // Backend unreachable: fall through
         // to the temporary sync below instead of breaking the circle.
-        backendDownRef.current = true;
+        backendDownRef.current = true; setBackendDown(true);
         setCircleMsg('Connection interrupted, using temporary sync.');
       }
     }
@@ -504,7 +515,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         }
       }, (error) => {
         if (backendUnavailable(error)) {
-          backendDownRef.current = true;
+          backendDownRef.current = true; setBackendDown(true);
           setCircleMsg('Connection interrupted, using temporary sync.');
           startPolling();
         } else if (isStaleCircleError(error)) {
@@ -515,7 +526,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       })
         .then(fn => { if (cancelled) fn?.(); else unsubscribe = fn; })
         .catch((error) => {
-          if (backendUnavailable(error)) { backendDownRef.current = true; startPolling(); }
+          if (backendUnavailable(error)) { backendDownRef.current = true; setBackendDown(true); startPolling(); }
           else if (isStaleCircleError(error)) clearStaleCircle();
           else setCircleMsg('Circle live sync paused. Your page still works.');
         });
@@ -706,7 +717,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           if (String(error?.message || '').includes('already in use')) { code = makeRoomCode(); continue; }
           if (backendUnavailable(error)) {
             // Connection interrupted: create on temporary sync instead.
-            backendDownRef.current = true;
+            backendDownRef.current = true; setBackendDown(true);
             created = true;
             break;
           }
@@ -731,7 +742,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       } catch (error) {
         if (backendUnavailable(error)) {
           // Connection interrupted: join on temporary sync instead.
-          backendDownRef.current = true;
+          backendDownRef.current = true; setBackendDown(true);
         } else {
           setCircleMsg(cleanBackendError(error, 'Circle code was not found. Check it and try again.'));
           return;
@@ -778,7 +789,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   async function updateCirclePersonal(patch) {
     const nextPersonal = { ...circlePersonal, ...patch };
     up({ circlePersonal: nextPersonal });
-    if (!s.joined || !s.circleCode || !backendEnabled() || backendDownRef.current) return;
+    if (!s.joined || !s.circleCode) return;
+    if (!backendEnabled() || backendDownRef.current) { setCircleMsg('Choice saved on this device. Circle sync is unavailable until the updated backend is synced.'); return; }
     try {
       await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
       await backendMutation('circles:updateMyCircleSetup', {
@@ -789,7 +801,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         materialChoice: nextPersonal.materialChoice || 'mine',
       });
     } catch (error) {
-      if (backendUnavailable(error)) setCircleMsg('Personal circle setup saved on this device. It will sync when the updated backend is live.');
+      if (backendUnavailable(error)) { backendDownRef.current = true; setBackendDown(true); setCircleMsg('Choice saved on this device. Circle sync is unavailable until the updated backend is synced.'); }
       else setCircleMsg(cleanBackendError(error, 'Personal circle setup could not sync just now.'));
     }
   }
@@ -841,7 +853,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const aiState = effectiveAiState();
     if (!aiReady(aiState)) {
       setExplainLoading(false);
-      setExplainMode(aiBlockedReason(aiState));
+      setExplainMode(section === 'circle' || sessionModeRef.current === 'circle' ? circleMaterial.message : aiBlockedReason(aiState));
       return;
     }
     explainKeyRef.current = sessionContentKey();
@@ -874,9 +886,11 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (!stuckQuestion) { up({ stuckMsg: 'Type or paste the exact part you are stuck on first.' }); return; }
     const aiState = effectiveAiState();
     if (!aiReady(aiState)) {
-      up({ stuckMsg: !s.aiConsent
-        ? 'AI consent is off. Turn it on in your circle setup or Diagnostic, then tap Explain this.'
-        : 'No material chosen for this session yet. Choose your material, admin material, or change material in circle setup.' });
+      up({ stuckMsg: section === 'circle' || sessionModeRef.current === 'circle'
+        ? circleMaterial.message
+        : !s.aiConsent
+          ? 'AI consent is off. Turn it on in Diagnostic, then tap Explain this.'
+          : 'Your saved material is missing or too short. Add fuller material in Diagnostic, then tap Explain this.' });
       return;
     }
     setStuckBusy(true);
@@ -909,7 +923,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const aiState = effectiveAiState();
     if (!aiReady(aiState)) {
       setQuestion(null);
-      setQuestionMode(aiBlockedReason(aiState));
+      setQuestionMode(section === 'circle' || sessionModeRef.current === 'circle' ? circleMaterial.message : aiBlockedReason(aiState));
       setPicked(null);
       return;
     }
@@ -1259,7 +1273,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     todaySessions, todayMinutes, scoreAfter, makePlan, gapBars, messages, focus,
     matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg,
     diagScore, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, diagnosticClean, diagnosticSaved, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
-    msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, copied, setCopied, startSession, startCircleSession, sessionMode, circleFinished, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, sharedMaterialText, completeSession,
+    msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, copied, setCopied, startSession, startCircleSession, sessionMode, circleFinished, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, circleMaterial, sharedMaterialText, completeSession,
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty,
     question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
     stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,
@@ -1295,6 +1309,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       : (!s.course.trim() || !topic
         ? { label: 'Diagnostic / Upload materials', sub: 'Important for your plan', onClick: () => { persistState(); intentionalNavRef.current = '/diagnostic.html'; window.location.assign('/diagnostic.html'); } }
         : { label: 'Build my plan', sub: 'For the day you actually have', onClick: makePlan }))
+    : tab === 'circle' && circleSessionState === 'active' ? null
     : tab === 'circle' ? (!s.joined
       ? { label: 'Create or join a circle', sub: 'Set up your people first', onClick: () => scrollToId('circle-setup') }
       : circleSessionState === 'countdown'

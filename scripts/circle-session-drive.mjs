@@ -2,7 +2,7 @@ import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 
-const out = '/home/hatch/workspace/your_files/studypulse-circle-session';
+const out = '/home/hatch/workspace/your_files/studypulse-circle-bugs';
 await mkdir(out, { recursive: true });
 const srv = spawn('node', ['scripts/serve-static.mjs'], { env: { ...process.env, PORT: '3227' }, stdio: 'ignore' });
 await new Promise(resolve => setTimeout(resolve, 1200));
@@ -23,7 +23,7 @@ const state = {
     sharedTargetMinutes: 25, intensity: 'steady', capacity: 12, pinnedAnnouncement: '',
     ownerId: 'ada', startTogetherAt: null, startTogetherBy: null, circleSessionId: null,
     circleSessionState: 'idle', circleSessionEndedAt: null, circleSessionEndedBy: null,
-    updatedAt: Date.now(), streak: 0, createdAt: Date.now(), sharedMaterialText: '', sharedMaterialName: '', sharedMaterialBy: null, sharedMaterialAt: null,
+    updatedAt: Date.now(), streak: 0, createdAt: Date.now(), sharedMaterialText: '', sharedMaterialName: '', sharedMaterialBy: null, sharedMaterialAt: null, sharedMaterialState: 'never',
   },
   members: [
     { id: 'ada', name: 'Ada', role: 'owner', isAdmin: true, muted: false, joinedAt: Date.now(), status: 'ready', topic: 'Atomic Theory', progress: 0, checkin: '', lastSeenAt: Date.now(), setup: { minutes: 40, energy: 5, intensity: 'deep', materialChoice: 'mine', updatedAt: Date.now() } },
@@ -168,6 +168,7 @@ async function mockSocket(ws, fixedUser) {
         sharedMaterialName: args.shareMaterial ? args.sharedMaterialName : '',
         sharedMaterialBy: args.shareMaterial ? userId : null,
         sharedMaterialAt: args.shareMaterial ? Date.now() : null,
+        sharedMaterialState: args.shareMaterial ? 'shared' : 'off',
       });
       if (args.shareMaterial) notify(userId, 'material-shared', 'Ada shared material for the circle session.');
       result = { ...state.circle }; changed = true;
@@ -245,6 +246,13 @@ try {
   check('only admin sees Start together', await tunde.getByRole('button', { name: 'Start together in 10s' }).count() === 0);
 
   check('personal setup visible before start', (await tunde.textContent('body')).includes('Before the admin starts'));
+  await tunde.getByRole('radio', { name: /Use admin material/ }).click();
+  await tunde.getByText(/Admin has not shared material yet/).first().waitFor({ timeout: 10000 });
+  check('admin choice before sharing has one precise state', await tunde.locator('.circle-material-status').count() === 1
+    && !(await tunde.textContent('body')).includes('No material chosen for this session')
+    && state.members.find(m=>m.id==='tunde').setup.materialChoice === 'admin');
+  await tunde.locator('#circle-personal-setup').scrollIntoViewIfNeeded();
+  await tunde.screenshot({ path: `${out}/admin-not-shared-mobile.png` });
   await ada.getByLabel(/Topic/).first().fill('Periodicity');
   await ada.getByLabel(/Shared target minutes/).fill('35');
   await ada.getByLabel(/Shared intensity/).selectOption('deep');
@@ -253,7 +261,7 @@ try {
   await tunde.getByText('35 min · deep').waitFor({ timeout: 10000 });
   await tunde.getByText(/Periodicity notes/).first().waitFor({ timeout: 10000 });
   check('shared settings and admin material follow realtime', (await tunde.textContent('body')).includes('Use admin material'));
-  await tunde.getByRole('radio', { name: /Use admin material/ }).click();
+  check('same admin choice becomes ready realtime', await tunde.locator('.circle-material-status').count() === 0);
   await tunde.getByRole('button', { name: '15 min' }).first().click();
   await ada.waitForTimeout(500);
   check('personal setup syncs without changing admin setup', state.members.find(m=>m.id==='tunde').setup.materialChoice === 'admin'
@@ -277,6 +285,15 @@ try {
     tunde.locator('#circle-session-workspace').waitFor({ timeout: 15000 }),
   ]);
   check('both transition inside circle.html at zero', ada.url().includes('circle.html') && tunde.url().includes('circle.html'));
+  check('setup view replaced by session view', await tunde.locator('[data-circle-view="session"]').count() === 1
+    && await tunde.locator('#circle-personal-setup').count() === 0
+    && await tunde.locator('#circle-setup').count() === 0
+    && await tunde.locator('.circle-hero').isHidden());
+  check('session heading receives focus', await tunde.evaluate(() => document.activeElement?.textContent.includes('Read together')));
+  const buttonStyles = await tunde.evaluate(() => [...document.querySelectorAll('.circle-session-actions .btn')].map(b => ({text:b.textContent.trim(),color:getComputedStyle(b).color,bg:getComputedStyle(b).backgroundColor,visible:b.offsetWidth>0&&b.offsetHeight>0})));
+  check('dark session buttons labelled and readable', ['Pause','Finish circle session'].every(label => buttonStyles.some(b=>b.text===label&&b.visible&&b.color!==b.bg)));
+  await tunde.locator('#circle-session-workspace').scrollIntoViewIfNeeded(); await tunde.waitForTimeout(500);
+  await tunde.screenshot({ path: `${out}/session-top-mobile.png` });
   const adaBody = await ada.textContent('body');
   const tundeBody = await tunde.textContent('body');
   check('circle workspace has read practice reflect live circle', ['Read the chosen material','Prove it to yourself','Leave a trail','Presence, nudges and check-ins'].every(x => tundeBody.includes(x)));
@@ -316,6 +333,9 @@ try {
     && await ada.getByRole('button', { name: 'Start together in 10s' }).count() >= 1
     && await ada.locator('#circle-session-workspace').count() === 0);
   check('ended member stays in ready circle', (await tunde.textContent('body')).includes('Waiting for the admin'));
+  check('setup view returns after admin end', await tunde.locator('[data-circle-view="setup"]').count() === 1
+    && await tunde.locator('#circle-personal-setup').count() === 1
+    && await tunde.locator('#circle-session-workspace').count() === 0);
   await tunde.screenshot({ path: `${out}/session-ended-mobile.png` });
 
   await tunde.getByRole('button', { name: 'Leave circle' }).click();

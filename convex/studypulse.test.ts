@@ -219,8 +219,10 @@ describe("StudyPulse Convex Phase 1", () => {
     expect(circle.notifications[0].kind).toBe("member-joined");
     expect(circle.circle.sharedMaterialText).toBe("");
 
-    await expect(t.mutation(api.circles.updateMyCircleSetup, { ...tunde, code: "ROOM12", minutes: 15, energy: 2, intensity: "gentle", materialChoice: "admin" }))
-      .rejects.toThrow(/not shared material/);
+    await t.mutation(api.circles.updateMyCircleSetup, { ...tunde, code: "ROOM12", minutes: 15, energy: 2, intensity: "gentle", materialChoice: "admin" });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "ROOM12" });
+    expect(circle.me.setup.materialChoice).toBe("admin");
+    expect(circle.circle.sharedMaterialState).toBe("never");
     await expect(t.mutation(api.circles.updateCircleSettings, { ...tunde, code: "ROOM12", shareMaterial: true, sharedMaterialText: "x".repeat(200) }))
       .rejects.toThrow(/Only the circle admin/);
     const material = "Atomic radius decreases across a period because effective nuclear charge rises while shielding changes slowly. ".repeat(4);
@@ -228,6 +230,7 @@ describe("StudyPulse Convex Phase 1", () => {
     circle = await t.query(api.circles.getCircle, { ...tunde, code: "ROOM12" });
     expect(circle.circle.sharedMaterialText).toContain("Atomic radius");
     expect(circle.circle.sharedMaterialName).toBe("Periodicity notes");
+    expect(circle.circle.sharedMaterialState).toBe("shared");
     expect(circle.notifications[0].kind).toBe("material-shared");
 
     await t.mutation(api.circles.updateMyCircleSetup, { ...ada, code: "ROOM12", minutes: 40, energy: 5, intensity: "deep", materialChoice: "mine" });
@@ -239,6 +242,8 @@ describe("StudyPulse Convex Phase 1", () => {
     await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "ROOM12", shareMaterial: false });
     circle = await t.query(api.circles.getCircle, { ...tunde, code: "ROOM12" });
     expect(circle.circle.sharedMaterialText).toBe("");
+    expect(circle.circle.sharedMaterialState).toBe("off");
+    expect(circle.me.setup.materialChoice).toBe("admin");
 
     await t.mutation(api.circles.leaveCircle, { ...tunde, code: "ROOM12" });
     circle = await t.query(api.circles.getCircle, { ...ada, code: "ROOM12" });
