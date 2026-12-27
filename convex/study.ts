@@ -83,6 +83,11 @@ export const saveDiagnostic = mutation({
       wordCount: boundedInt(args.material.wordCount, 0, 200_000, "Material words"),
       charCount: boundedInt(args.material.charCount, 0, 2_000_000, "Material characters"),
       contentHash: contentHash.toLowerCase(),
+      // Material text syncs only for a real account that opted in.
+      // Guests and accounts without material sync keep text on device.
+      ...(user.passwordHash && user.materialSync && args.material.text
+        ? { text: cleanLongText(args.material.text, 60_000, "Material") }
+        : {}),
       updatedAt: now,
     };
     const existingMaterial = await ctx.db
@@ -90,7 +95,12 @@ export const saveDiagnostic = mutation({
       .withIndex("by_userId_and_contentHash", (q: any) => q.eq("userId", user._id).eq("contentHash", materialValues.contentHash))
       .unique();
     const materialId = existingMaterial ? existingMaterial._id : await ctx.db.insert("materials", { ...materialValues, createdAt: now });
-    if (existingMaterial) await ctx.db.patch(existingMaterial._id, materialValues);
+    if (existingMaterial) {
+      await ctx.db.patch(existingMaterial._id, {
+        ...materialValues,
+        ...(materialValues.text ? {} : { text: undefined }),
+      });
+    }
     return { diagnosticId, materialId, savedAt: now };
   },
 });
@@ -213,12 +223,34 @@ export const getMyState = query({
   args: guestAuthArgs,
   handler: async (ctx: any, args: any) => {
     const user = await requireUser(ctx, args);
-    const [diagnostic, progress, sessions, materials] = await Promise.all([
+    const [diagnostic, progress, sessions, materials, memberships] = await Promise.all([
       ctx.db.query("diagnostics").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).unique(),
       ctx.db.query("progress").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).unique(),
       ctx.db.query("sessions").withIndex("by_userId_and_completedAt", (q: any) => q.eq("userId", user._id)).order("desc").take(100),
       ctx.db.query("materials").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).order("desc").take(20),
+      ctx.db.query("circleMembers").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).collect(),
     ]);
+    const circles = [];
+    for (const member of memberships) {
+      const circle = await ctx.db.get(member.circleId);
+      if (!circle || circle.archivedAt) continue;
+      circles.push({
+        code: circle.code,
+        name: circle.name ?? "",
+        course: circle.course,
+        topic: circle.topic,
+        capacity: circle.capacity ?? 12,
+        role: member.role,
+        isAdmin: circle.ownerId === user._id,
+        personal: {
+          minutes: member.personalMinutes ?? null,
+          energy: member.personalEnergy ?? null,
+          intensity: member.personalIntensity ?? null,
+          materialChoice: member.materialChoice ?? null,
+        },
+        joinedAt: member.joinedAt,
+      });
+    }
     return {
       user: publicUser(user),
       diagnostic: diagnostic ? { ...diagnostic, id: diagnostic._id, _id: undefined, _creationTime: undefined, userId: undefined } : null,
@@ -252,9 +284,51 @@ export const getMyState = query({
         wordCount: row.wordCount,
         charCount: row.charCount,
         contentHash: row.contentHash,
+        ...(user.passwordHash && user.materialSync && row.text ? { text: row.text } : {}),
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
       })),
+      circles,
     };
+  },
+});
+
+export const syncMaterialText = mutation({
+  args: {
+    ...guestAuthArgs,
+    name: v.string(),
+    source: v.union(v.literal("paste"), v.literal("upload"), v.literal("none")),
+    text: v.string(),
+    contentHash: v.string(),
+    wordCount: v.number(),
+    charCount: v.number(),
+  },
+  handler: async (ctx: any, args: any) => {
+    const user = await requireUser(ctx, args);
+    if (!user.passwordHash || !user.materialSync) {
+      throw new ConvexError("Turn on material sync in your account first");
+    }
+    const text = cleanLongText(args.text, 60_000, "Material");
+    if (!text) throw new ConvexError("Material is empty");
+    const contentHash = cleanText(args.contentHash, 128, "Material hash", true).toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(contentHash)) throw new ConvexError("Material hash is invalid");
+    const now = Date.now();
+    const values = {
+      userId: user._id,
+      name: cleanText(args.name, 180, "Material name"),
+      source: args.source,
+      wordCount: boundedInt(args.wordCount, 0, 200_000, "Material words"),
+      charCount: boundedInt(args.charCount, 0, 2_000_000, "Material characters"),
+      contentHash,
+      text,
+      updatedAt: now,
+    };
+    const existing = await ctx.db
+      .query("materials")
+      .withIndex("by_userId_and_contentHash", (q: any) => q.eq("userId", user._id).eq("contentHash", contentHash))
+      .unique();
+    if (existing) await ctx.db.patch(existing._id, values);
+    else await ctx.db.insert("materials", { ...values, createdAt: now });
+    return { synced: true, updatedAt: now };
   },
 });

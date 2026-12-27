@@ -52,6 +52,13 @@ export default defineSchema({
     email: v.optional(v.string()),
     isGuest: v.boolean(),
     authSubject: v.optional(v.string()),
+    passwordHash: v.optional(v.string()),
+    passwordSalt: v.optional(v.string()),
+    passwordIterations: v.optional(v.number()),
+    passwordUpdatedAt: v.optional(v.number()),
+    accountCreatedAt: v.optional(v.number()),
+    emailVerifiedAt: v.optional(v.number()),
+    materialSync: v.optional(v.boolean()),
     createdAt: v.number(),
     updatedAt: v.number(),
     lastSeenAt: v.number(),
@@ -59,6 +66,36 @@ export default defineSchema({
     .index("by_guestId", ["guestId"])
     .index("by_email", ["email"])
     .index("by_authSubject", ["authSubject"]),
+
+  authSessions: defineTable({
+    userId: v.id("users"),
+    tokenHash: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    lastSeenAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  })
+    .index("by_tokenHash", ["tokenHash"])
+    .index("by_userId", ["userId"]),
+
+  passwordResets: defineTable({
+    userId: v.id("users"),
+    tokenHash: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    usedAt: v.optional(v.number()),
+  })
+    .index("by_tokenHash", ["tokenHash"])
+    .index("by_userId", ["userId"]),
+
+  authAttempts: defineTable({
+    key: v.string(),
+    kind: v.string(),
+    count: v.number(),
+    windowStartedAt: v.number(),
+    lockedUntil: v.optional(v.number()),
+    updatedAt: v.number(),
+  }).index("by_key_and_kind", ["key", "kind"]),
 
   circles: defineTable({
     code: v.string(),

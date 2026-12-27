@@ -1,0 +1,322 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { emailLooksValid, normalizeEmail, passwordChecks, passwordProblem } from '../lib/account.js';
+
+// Account UI for landing and the side drawer. One panel, clear states:
+// create (fresh or guest upgrade), sign in, forgot, reset, and the
+// signed-in account view with material sync and change password.
+export default function AccountPanel({
+  variant = 'landing',
+  profile = null,
+  hasLocalData = false,
+  materialWords = 0,
+  initialMode = 'create',
+  resetToken = '',
+  notice = '',
+  onSignUp,
+  onLogIn,
+  onForgot,
+  onReset,
+  onGuest,
+  onToggleMaterialSync,
+  onChangePassword,
+  onSignOut,
+}) {
+  const [mode, setMode] = useState(resetToken ? 'reset' : initialMode);
+  const [name, setName] = useState(profile && !profile.guest ? profile.name : '');
+  const [email, setEmail] = useState(profile?.email || '');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [materialSync, setMaterialSync] = useState(Boolean(profile?.materialSync));
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState(notice || '');
+  const [msgKind, setMsgKind] = useState(notice ? 'info' : '');
+  const idPrefix = variant === 'drawer' ? 'drawer-account' : 'account';
+  const isUpgrade = Boolean(profile && !profile.account);
+  const checks = passwordChecks(password, email, name);
+
+  useEffect(() => { if (resetToken) setMode('reset'); }, [resetToken]);
+  useEffect(() => { setMaterialSync(Boolean(profile?.materialSync)); }, [profile?.materialSync]);
+
+  function switchMode(next) {
+    setMode(next);
+    setPassword('');
+    setConfirm('');
+    setMsg('');
+    setMsgKind('');
+  }
+
+  async function run(kind, work) {
+    setBusy(kind);
+    setMsg('');
+    setMsgKind('');
+    try {
+      const message = await work();
+      if (message) {
+        setMsg(message);
+        setMsgKind('ok');
+      }
+    } catch (error) {
+      setMsg(error?.message || 'Something went wrong. Try again.');
+      setMsgKind('error');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  function validateEmailPassword(needName) {
+    if (needName && !name.trim()) return 'Add your name first.';
+    if (!emailLooksValid(email)) return 'That email looks invalid. Check it and try again.';
+    return '';
+  }
+
+  async function submitCreate(event) {
+    event.preventDefault();
+    const problem = validateEmailPassword(true) || passwordProblem(password, email, name)
+      || (password !== confirm ? 'Passwords do not match. Type the same password twice.' : '');
+    if (problem) { setMsg(problem); setMsgKind('error'); return; }
+    await run('create', async () => {
+      const message = await onSignUp({
+        name: name.trim(),
+        email: normalizeEmail(email),
+        password,
+        materialSync,
+      });
+      setPassword('');
+      setConfirm('');
+      return message;
+    });
+  }
+
+  async function submitLogin(event) {
+    event.preventDefault();
+    const problem = validateEmailPassword(false) || (!password ? 'Add your password.' : '');
+    if (problem) { setMsg(problem); setMsgKind('error'); return; }
+    await run('login', async () => {
+      const message = await onLogIn({ email: normalizeEmail(email), password });
+      setPassword('');
+      return message;
+    });
+  }
+
+  async function submitForgot(event) {
+    event.preventDefault();
+    const problem = validateEmailPassword(false);
+    if (problem) { setMsg(problem); setMsgKind('error'); return; }
+    await run('forgot', () => onForgot({ email: normalizeEmail(email) }));
+  }
+
+  async function submitReset(event) {
+    event.preventDefault();
+    const problem = passwordProblem(password, email, name)
+      || (password !== confirm ? 'Passwords do not match. Type the same password twice.' : '');
+    if (problem) { setMsg(problem); setMsgKind('error'); return; }
+    await run('reset', async () => {
+      const message = await onReset({ token: resetToken, password });
+      setPassword('');
+      setConfirm('');
+      return message;
+    });
+  }
+
+  async function submitChangePassword(event) {
+    event.preventDefault();
+    const problem = (!currentPassword ? 'Add your current password.' : '')
+      || passwordProblem(password, profile?.email || '', profile?.name || '')
+      || (password !== confirm ? 'New passwords do not match.' : '');
+    if (problem) { setMsg(problem); setMsgKind('error'); return; }
+    await run('change', async () => {
+      const message = await onChangePassword({ currentPassword, newPassword: password });
+      setCurrentPassword('');
+      setPassword('');
+      setConfirm('');
+      return message;
+    });
+  }
+
+  const passwordField = (label, value, setValue, autoComplete) => (
+    <>
+      <label htmlFor={`${idPrefix}-${label.replace(/\s+/g, '-').toLowerCase()}`}>{label}</label>
+      <div className="account-password-row">
+        <input
+          id={`${idPrefix}-${label.replace(/\s+/g, '-').toLowerCase()}`}
+          type={showPassword ? 'text' : 'password'}
+          autoComplete={autoComplete}
+          value={value}
+          onChange={event => setValue(event.target.value)}
+          required
+        />
+        <button type="button" className="account-show" onClick={() => setShowPassword(v => !v)} aria-pressed={showPassword}>
+          {showPassword ? 'Hide' : 'Show'}
+        </button>
+      </div>
+    </>
+  );
+
+  const checksList = (
+    <ul className="account-checks" aria-label="Password requirements">
+      {checks.map(check => (
+        <li key={check.id} className={check.ok ? 'ok' : ''}>
+          <span aria-hidden="true">{check.ok ? '✓' : '○'}</span>{check.label}
+        </li>
+      ))}
+    </ul>
+  );
+
+  const message = msg ? (
+    <p className={`account-msg ${msgKind}`} role={msgKind === 'error' ? 'alert' : 'status'}>{msg}</p>
+  ) : null;
+
+  if (profile?.account) {
+    const expiry = profile.sessionExpiresAt
+      ? new Date(profile.sessionExpiresAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
+      : '';
+    return (
+      <div className="account-panel">
+        <div className="account-status">
+          <b>Account active</b>
+          <span>{profile.email}</span>
+          {expiry && <span>Signed in on this device until {expiry}, unless you sign out.</span>}
+          <span>{profile.emailVerified ? 'Email verified.' : 'Email not verified yet.'}</span>
+        </div>
+        <label className="account-check-row">
+          <input
+            type="checkbox"
+            checked={materialSync}
+            disabled={Boolean(busy)}
+            onChange={event => {
+              const next = event.target.checked;
+              setMaterialSync(next);
+              run('material', () => onToggleMaterialSync(next));
+            }}
+          />
+          <span>
+            <b>Sync my material to my account</b>
+            <small>Your notes follow you to another phone. Off means material text stays on this device.</small>
+          </span>
+        </label>
+        <details className="account-details">
+          <summary>Change password</summary>
+          <form onSubmit={submitChangePassword}>
+            {passwordField('Current password', currentPassword, setCurrentPassword, 'current-password')}
+            {passwordField('New password', password, setPassword, 'new-password')}
+            {passwordField('Repeat new password', confirm, setConfirm, 'new-password')}
+            {checksList}
+            <button className="btn lime" type="submit" disabled={Boolean(busy)}>
+              {busy === 'change' ? 'Changing…' : 'Change password'}
+            </button>
+          </form>
+        </details>
+        {message}
+        <button className="btn ghost" type="button" disabled={Boolean(busy)} onClick={() => run('signout', onSignOut)}>
+          {busy === 'signout' ? 'Signing out…' : 'Sign out'}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="account-panel">
+      {variant === 'landing' && mode !== 'reset' && (
+        <div className="account-tabs" role="tablist" aria-label="Account options">
+          <button type="button" role="tab" aria-selected={mode === 'create'} className={mode === 'create' ? 'on' : ''} onClick={() => switchMode('create')}>
+            Create account
+          </button>
+          <button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'on' : ''} onClick={() => switchMode('login')}>
+            Sign in
+          </button>
+        </div>
+      )}
+
+      {mode === 'create' && (
+        <form onSubmit={submitCreate}>
+          <h3>{isUpgrade ? 'Save this guest work to an account' : 'Create your account'}</h3>
+          <p className="muted small">
+            {isUpgrade
+              ? 'Your diagnostic, material, circle and progress stay exactly as they are. They just gain a password and follow you to another phone.'
+              : hasLocalData
+                ? 'This device already has StudyPulse data. Creating an account attaches that diagnostic, circle and progress to you.'
+                : 'Your diagnostic, circle and progress will follow you to another phone.'}
+          </p>
+          <label htmlFor={`${idPrefix}-name`}>Your name</label>
+          <input id={`${idPrefix}-name`} autoComplete="name" placeholder="e.g. Eghosa" value={name} onChange={event => setName(event.target.value)} required />
+          <label htmlFor={`${idPrefix}-email`}>Email</label>
+          <input id={`${idPrefix}-email`} type="email" autoComplete="email" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value)} required />
+          {passwordField('Password', password, setPassword, 'new-password')}
+          {passwordField('Repeat password', confirm, setConfirm, 'new-password')}
+          {checksList}
+          <label className="account-check-row">
+            <input type="checkbox" checked={materialSync} onChange={event => setMaterialSync(event.target.checked)} />
+            <span>
+              <b>Sync my material to my account</b>
+              <small>
+                {materialWords
+                  ? `Your current material, about ${materialWords} words, will be saved to your account so another phone can open it.`
+                  : 'Material you add later will be saved to your account so another phone can open it.'}
+                {' '}Off means material text stays on this device.
+              </small>
+            </span>
+          </label>
+          {message}
+          <button className="btn lime" type="submit" disabled={Boolean(busy)}>
+            {busy === 'create' ? 'Creating account…' : isUpgrade ? 'Create account and keep my work' : 'Create account'}
+          </button>
+        </form>
+      )}
+
+      {mode === 'login' && (
+        <form onSubmit={submitLogin}>
+          <h3>Sign in</h3>
+          <p className="muted small">Use the email and password from your StudyPulse account. Your diagnostic, circle and progress load from your account.</p>
+          <label htmlFor={`${idPrefix}-login-email`}>Email</label>
+          <input id={`${idPrefix}-login-email`} type="email" autoComplete="email" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value)} required />
+          {passwordField('Password', password, setPassword, 'current-password')}
+          {message}
+          <button className="btn lime" type="submit" disabled={Boolean(busy)}>
+            {busy === 'login' ? 'Signing in…' : 'Sign in'}
+          </button>
+          <button type="button" className="account-link" onClick={() => switchMode('forgot')}>Forgot password?</button>
+        </form>
+      )}
+
+      {mode === 'forgot' && (
+        <form onSubmit={submitForgot}>
+          <h3>Reset password</h3>
+          <p className="muted small">Add your account email. If reset email is ready, a link that expires in 30 minutes will be sent. If it is not ready, we will say so plainly.</p>
+          <label htmlFor={`${idPrefix}-forgot-email`}>Email</label>
+          <input id={`${idPrefix}-forgot-email`} type="email" autoComplete="email" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value)} required />
+          {message}
+          <button className="btn lime" type="submit" disabled={Boolean(busy)}>
+            {busy === 'forgot' ? 'Checking…' : 'Send reset link'}
+          </button>
+          <button type="button" className="account-link" onClick={() => switchMode('login')}>Back to sign in</button>
+        </form>
+      )}
+
+      {mode === 'reset' && (
+        <form onSubmit={submitReset}>
+          <h3>Choose a new password</h3>
+          <p className="muted small">This reset link works once and expires 30 minutes after it was created. Other devices will be signed out.</p>
+          {passwordField('New password', password, setPassword, 'new-password')}
+          {passwordField('Repeat new password', confirm, setConfirm, 'new-password')}
+          {checksList}
+          {message}
+          <button className="btn lime" type="submit" disabled={Boolean(busy)}>
+            {busy === 'reset' ? 'Resetting…' : 'Reset password and sign in'}
+          </button>
+          <button type="button" className="account-link" onClick={() => switchMode('login')}>Back to sign in</button>
+        </form>
+      )}
+
+      {variant === 'landing' && onGuest && mode !== 'reset' && (
+        <div className="account-guest">
+          <span>Just looking?</span>
+          <button className="btn ghost" type="button" onClick={onGuest}>Continue as guest</button>
+          <small>Guest work stays on this device until you create an account.</small>
+        </div>
+      )}
+    </div>
+  );
+}

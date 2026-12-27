@@ -3,7 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildPlan, nextDifficulty } from '../lib/plan.js';
 import { freshState, progressSummary, makeRoomCode, aggregateSessionsByDay } from '../lib/state.js';
 import { materialStats, extractMaterialFile } from '../lib/material.js';
-import { backendEnabled, backendMutation, backendQuery, backendUnavailable, cleanBackendError, functionMissing, isStaleCircleError, sha256Hex, subscribeBackend } from '../lib/backend.js';
+import { backendAction, backendEnabled, backendMutation, backendQuery, backendUnavailable, cleanBackendError, clearAccountSession, functionMissing, getAccountSession, getGuestIdentity, hasAccountSession, isStaleCircleError, setAccountSession, sha256Hex, subscribeBackend } from '../lib/backend.js';
+import { accountProfileFrom, normalizeEmail } from '../lib/account.js';
+import AccountPanel from './AccountPanel.js';
 import { mergeMembers, withDisplayStatus } from '../lib/circlePresence.js';
 import NotificationIsland from './NotificationIsland.js';
 import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } from '../lib/ai.js';
@@ -76,7 +78,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [difficulty, setDifficulty] = useState(1);
   const [answered, setAnswered] = useState([]);
   const [correctCount, setCorrectCount] = useState(0);
-  const [signin, setSignin] = useState({ name: '', email: '' });
+  const [accountNotice, setAccountNotice] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [materialMsg, setMaterialMsg] = useState('');
@@ -113,6 +116,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search); const inviteCode = (params.get('join') || '').toUpperCase().replace(/[^A-Z0-9]/g,''); if (inviteCode) setJoinCode(inviteCode);
+    const reset = params.get('resetToken') || ''; if (/^[a-f0-9]{64}$/i.test(reset)) setResetToken(reset);
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
@@ -124,7 +128,37 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           merged.aiDiagnostic = null; merged.aiDiagnosticMode = ''; merged.diagAnswers = {};
           merged.diagSubmittedAt = null; merged.diagReport = null;
         }
+        const session = getAccountSession();
+        if (merged.profile?.account && !session) {
+          merged.profile = null;
+          merged.joined = false;
+          setAccountNotice('Your session has expired. Sign in again to load your account.');
+        } else if (session && !merged.profile) {
+          merged.profile = {
+            name: session.name || 'Student', email: session.email || '', guest: false,
+            account: true, materialSync: false, sessionExpiresAt: session.expiresAt,
+            createdAt: Date.now(),
+          };
+          merged.lastProfileName = merged.profile.name;
+          merged.lastProfileEmail = merged.profile.email;
+        } else if (session && merged.profile?.account) {
+          merged.profile = { ...merged.profile, sessionExpiresAt: session.expiresAt };
+        }
         setS(merged);
+      } else {
+        const session = getAccountSession();
+        if (session) {
+          setS({
+            ...freshState(),
+            profile: {
+              name: session.name || 'Student', email: session.email || '', guest: false,
+              account: true, materialSync: false, sessionExpiresAt: session.expiresAt,
+              createdAt: Date.now(),
+            },
+            lastProfileName: session.name || 'Student',
+            lastProfileEmail: session.email || '',
+          });
+        }
       }
     } catch {}
     try {
@@ -170,35 +204,15 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const convexSeenRef = useRef(false);
   useEffect(() => {
     if (!loaded || !s.profile || !backendEnabled()) return;
-    const syncKey = `${s.profile.name}|${s.profile.email || ''}|${s.profile.guest}`;
+    const syncKey = `${s.profile.name}|${s.profile.email || ''}|${s.profile.guest}|${s.profile.account ? 'account' : 'guest'}|${s.profile.sessionExpiresAt || ''}`;
     if (backendSyncedRef.current === syncKey) return;
     backendSyncedRef.current = syncKey;
     (async () => {
       try {
-        await backendMutation('identity:ensureGuest', { name: s.profile.name, email: s.profile.email || undefined, isGuest: Boolean(s.profile.guest) });
+        await ensureBackendIdentity(s.profile);
         const server = await backendQuery('study:getMyState');
         if (!server) return;
-        setS(prev => {
-          const byId = new Map(prev.sessionsList.map(x => [x.id, x]));
-          for (const session of server.sessions || []) if (!byId.has(session.id)) byId.set(session.id, session);
-          const sessionsList = [...byId.values()].sort((a, b) => a.at - b.at);
-          const diagnostic = server.diagnostic;
-          const useDiagnostic = diagnostic && (!prev.diagnosticSavedAt || diagnostic.savedAt > prev.diagnosticSavedAt);
-          return {
-            ...prev,
-            sessionsList,
-            ...(useDiagnostic ? {
-              course: diagnostic.course, topic: diagnostic.customTopic?.trim() || diagnostic.topic, customTopic: '',
-              style: diagnostic.style, confidence: diagnostic.confidence, energy: diagnostic.energy,
-              sleep: diagnostic.sleep, stress: diagnostic.stress, timeAvailable: diagnostic.timeAvailable,
-              calendar: diagnostic.calendar, diagAnswers: diagnostic.answers || {},
-              scoreBefore: diagnostic.scoreBefore ?? prev.scoreBefore,
-              plan: diagnostic.plan || prev.plan, diagnosticSavedAt: diagnostic.savedAt,
-              aiDiagnostic: null, aiDiagnosticMode: '', diagSubmittedAt: null, diagReport: null, intensityChoice: '',
-              onboarded: prev.onboarded || Boolean(diagnostic.course && (diagnostic.topic || diagnostic.customTopic)),
-            } : {}),
-          };
-        });
+        setS(prev => mergeServerState(prev, server));
       } catch {
         backendSyncedRef.current = '';
         setCircleMsg('Backend sync could not start. Your device copy still works.');
@@ -376,7 +390,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (!code) return null;
     if (backendEnabled() && !backendDownRef.current) {
       try {
-        await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+        await ensureBackendIdentity();
         if (action === 'join') return await backendMutation('circles:joinCircle', { code });
         if (action === 'heartbeat') {
           const result = await backendMutation('circles:heartbeat', {
@@ -449,7 +463,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   async function circleAction(path, args = {}, success = '') {
     if (!backendEnabled() || backendDownRef.current) { setCircleMsg('This needs the live backend. Temporary sync cannot do it yet.'); return null; }
     try {
-      await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+      await ensureBackendIdentity();
       const result = await backendMutation(path, { code: s.circleCode, ...args });
       if (success) setCircleMsg(success);
       if (result?.code && result.code !== s.circleCode) up({ circleCode: result.code });
@@ -595,32 +609,268 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setAiDiagMsg('Answers unlocked. Change them, then submit again.');
   }
 
-  function signInLocal(e) {
-    e.preventDefault();
-    const name = signin.name.trim();
-    if (!name) return;
-    const profile = { name, email: signin.email.trim(), guest: false, createdAt: Date.now() };
-    // A different person on this device starts empty; same name resumes.
-    if (s.lastProfileName && s.lastProfileName !== name && !window.confirm(`This device has StudyPulse data for ${s.lastProfileName}. Signing in as ${name} will clear that local data. Continue?`)) return;
-    const returning = !(s.lastProfileName && s.lastProfileName !== name);
-    const nextState = returning ? { ...s, profile, lastProfileName: name } : { ...freshState(), profile, lastProfileName: name };
+  // Account sessions skip guest creation. Guests ensure their device
+  // identity row before any backend call, exactly as before.
+  async function ensureBackendIdentity(profile = s.profile) {
+    if (hasAccountSession()) return null;
+    return backendMutation('identity:ensureGuest', {
+      name: profile?.name || 'Student',
+      email: profile?.email || undefined,
+      isGuest: true,
+    });
+  }
+
+  // Merge account/server state into device state without dropping local
+  // work: sessions union, newer diagnostic wins, synced material text and
+  // circle membership restore on a second phone.
+  function mergeServerState(prev, server) {
+    if (!server) return prev;
+    const byId = new Map((prev.sessionsList || []).map(x => [x.id, x]));
+    for (const session of server.sessions || []) if (!byId.has(session.id)) byId.set(session.id, session);
+    const sessionsList = [...byId.values()].sort((a, b) => a.at - b.at);
+    const diagnostic = server.diagnostic;
+    const useDiagnostic = diagnostic && (!prev.diagnosticSavedAt || diagnostic.savedAt > prev.diagnosticSavedAt);
+    const syncedMaterial = (server.materials || []).find(material => material.text);
+    const useMaterial = syncedMaterial && (!prev.materialText || (useDiagnostic && syncedMaterial.updatedAt >= (prev.diagnosticSavedAt || 0)));
+    const serverCircles = server.circles || [];
+    const keepLocalCircle = prev.joined && prev.circleCode
+      && serverCircles.some(circle => circle.code === prev.circleCode);
+    const restoreCircle = !keepLocalCircle && serverCircles.length ? serverCircles[0] : null;
+    const profile = server.user?.account
+      ? accountProfileFrom(server.user, prev.profile?.sessionExpiresAt, prev.profile || {})
+      : prev.profile;
+    return {
+      ...prev,
+      profile,
+      lastProfileName: profile?.name || prev.lastProfileName,
+      lastProfileEmail: profile?.email || prev.lastProfileEmail || '',
+      sessionsList,
+      ...(useDiagnostic ? {
+        course: diagnostic.course, topic: diagnostic.customTopic?.trim() || diagnostic.topic, customTopic: '',
+        style: diagnostic.style, confidence: diagnostic.confidence, energy: diagnostic.energy,
+        sleep: diagnostic.sleep, stress: diagnostic.stress, timeAvailable: diagnostic.timeAvailable,
+        calendar: diagnostic.calendar, diagAnswers: diagnostic.answers || {},
+        scoreBefore: diagnostic.scoreBefore ?? prev.scoreBefore,
+        plan: diagnostic.plan || prev.plan, diagnosticSavedAt: diagnostic.savedAt,
+        aiDiagnostic: null, aiDiagnosticMode: '', diagSubmittedAt: null, diagReport: null, intensityChoice: '',
+        onboarded: prev.onboarded || Boolean(diagnostic.course && (diagnostic.topic || diagnostic.customTopic)),
+      } : {}),
+      ...(useMaterial ? {
+        materialText: syncedMaterial.text,
+        materialName: syncedMaterial.name || prev.materialName,
+        materialSource: syncedMaterial.source || prev.materialSource,
+      } : {}),
+      ...(restoreCircle ? {
+        circleCode: restoreCircle.code,
+        joined: true,
+        circleName: restoreCircle.name || prev.circleName,
+        circleCapacity: restoreCircle.capacity || prev.circleCapacity,
+        course: prev.course || restoreCircle.course || '',
+        topic: prev.topic || restoreCircle.topic || '',
+        circlePersonal: {
+          ...prev.circlePersonal,
+          ...(restoreCircle.personal?.minutes ? { minutes: restoreCircle.personal.minutes } : {}),
+          ...(restoreCircle.personal?.energy ? { energy: restoreCircle.personal.energy } : {}),
+          ...(restoreCircle.personal?.intensity ? { intensity: restoreCircle.personal.intensity } : {}),
+          ...(restoreCircle.personal?.materialChoice ? { materialChoice: restoreCircle.personal.materialChoice } : {}),
+        },
+      } : {}),
+    };
+  }
+
+  function accountError(error, fallback) {
+    if (functionMissing(error)) {
+      return new Error('Accounts need the updated live backend. Run the Convex sync, then try again. Guest mode still works.');
+    }
+    return new Error(cleanBackendError(error, fallback));
+  }
+
+  async function applyAccountResult(result, { baseState = s, navigate = true, message = '' } = {}) {
+    if (!result?.sessionToken || !result?.user) throw new Error('Account response was incomplete. Try again.');
+    setAccountSession({
+      token: result.sessionToken,
+      expiresAt: result.sessionExpiresAt,
+      email: result.user.email,
+      name: result.user.name,
+    });
+    const profile = accountProfileFrom(result.user, result.sessionExpiresAt, baseState.profile || {});
+    let nextState = {
+      ...baseState,
+      profile,
+      lastProfileName: profile.name,
+      lastProfileEmail: profile.email,
+    };
+    let note = '';
+    try {
+      if (profile.materialSync && nextState.materialText) {
+        await backendMutation('study:syncMaterialText', {
+          name: nextState.materialName || '',
+          source: nextState.materialSource === 'upload' ? 'upload' : 'paste',
+          text: nextState.materialText.slice(0, 60000),
+          contentHash: await sha256Hex(nextState.materialText),
+          wordCount: materialStats(nextState.materialText).words,
+          charCount: nextState.materialText.length,
+        });
+      }
+      const server = await backendQuery('study:getMyState');
+      nextState = mergeServerState(nextState, server);
+      nextState.profile = accountProfileFrom(server?.user || result.user, result.sessionExpiresAt, profile);
+    } catch {
+      note = ' Account is active on this device. Server sync will retry when the backend is reachable.';
+    }
+    backendSyncedRef.current = '';
     setS(nextState);
     persistState(nextState);
-    intentionalNavRef.current = '/today.html';
-    window.location.assign(intentionalNavRef.current);
+    if (navigate) {
+      intentionalNavRef.current = '/today.html';
+      window.location.assign('/today.html');
+    }
+    return `${message}${note}`;
   }
+
+  async function handleSignUp({ name, email, password, materialSync }) {
+    if (!backendEnabled()) throw new Error('Accounts need the live backend, which is not configured in this build. Guest mode still works.');
+    try {
+      const identity = getGuestIdentity();
+      const result = await backendAction('accounts:signUp', {
+        guestId: identity.guestId,
+        guestToken: identity.guestToken,
+        name,
+        email,
+        password,
+        materialSync,
+      });
+      const kept = [];
+      if (result.preserved?.diagnostic) kept.push('diagnostic');
+      if (result.preserved?.circles) kept.push(result.preserved.circles === 1 ? 'circle' : `${result.preserved.circles} circles`);
+      if (result.preserved?.sessions) kept.push(`${result.preserved.sessions} finished session${result.preserved.sessions === 1 ? '' : 's'}`);
+      const message = kept.length
+        ? `Account created. Kept your ${kept.join(', ')}.`
+        : 'Account created. Welcome to StudyPulse.';
+      return applyAccountResult(result, { baseState: s, navigate: section === 'landing', message });
+    } catch (error) {
+      throw accountError(error, 'Account could not be created just now. Try again.');
+    }
+  }
+
+  function hasLocalStudyData(state = s) {
+    return Boolean(state.course?.trim() || state.topic?.trim() || state.materialText
+      || state.circleCode || state.sessionsList?.length || state.diagnosticSavedAt);
+  }
+
+  async function handleLogIn({ email, password }) {
+    if (!backendEnabled()) throw new Error('Accounts need the live backend, which is not configured in this build. Guest mode still works.');
+    const normalized = normalizeEmail(email);
+    let baseState = s;
+    if (hasLocalStudyData() && s.lastProfileEmail && s.lastProfileEmail !== normalized) {
+      if (!window.confirm(`This device has StudyPulse data for ${s.lastProfileName || s.lastProfileEmail}. Signing in as ${normalized} will clear that local copy. The account data will load instead. Continue?`)) {
+        throw new Error('Sign-in cancelled. Local data was kept.');
+      }
+      baseState = freshState();
+    } else if (hasLocalStudyData() && !s.lastProfileEmail && s.lastProfileName && s.lastProfileName !== 'Guest student') {
+      if (!window.confirm(`This device has StudyPulse data for ${s.lastProfileName}. Signing in will load the account copy instead. Continue?`)) {
+        throw new Error('Sign-in cancelled. Local data was kept.');
+      }
+      baseState = freshState();
+    }
+    try {
+      const result = await backendAction('accounts:logIn', { email: normalized, password });
+      return applyAccountResult(result, {
+        baseState,
+        navigate: true,
+        message: `Welcome back, ${(result.user?.name || 'Student').split(' ')[0]}.`,
+      });
+    } catch (error) {
+      throw accountError(error, 'Sign-in could not finish just now. Try again.');
+    }
+  }
+
+  async function handleForgot({ email }) {
+    if (!backendEnabled()) throw new Error('Password reset needs the live backend, which is not configured in this build.');
+    try {
+      const result = await backendAction('accounts:requestPasswordReset', { email: normalizeEmail(email) });
+      return result?.message || 'If an account exists for that email, a reset link is on its way.';
+    } catch (error) {
+      throw accountError(error, 'Password reset could not start just now. Try again.');
+    }
+  }
+
+  async function handleReset({ token, password }) {
+    if (!backendEnabled()) throw new Error('Password reset needs the live backend, which is not configured in this build.');
+    try {
+      const result = await backendAction('accounts:resetPassword', { token, password });
+      setResetToken('');
+      return applyAccountResult(result, {
+        baseState: hasLocalStudyData() && s.lastProfileEmail && s.lastProfileEmail !== normalizeEmail(result.user?.email)
+          ? freshState()
+          : s,
+        navigate: true,
+        message: 'Password reset. You are signed in.',
+      });
+    } catch (error) {
+      throw accountError(error, 'Password could not be reset just now. Request a new link and try again.');
+    }
+  }
+
+  async function handleToggleMaterialSync(materialSync) {
+    try {
+      await backendMutation('accounts:setMaterialSync', { materialSync });
+      let note = materialSync
+        ? 'Material sync is on. Your material will follow your account.'
+        : 'Material sync is off. Synced material text was removed from your account.';
+      if (materialSync && s.materialText) {
+        await backendMutation('study:syncMaterialText', {
+          name: s.materialName || '',
+          source: s.materialSource === 'upload' ? 'upload' : 'paste',
+          text: s.materialText.slice(0, 60000),
+          contentHash: await sha256Hex(s.materialText),
+          wordCount: materialStats(s.materialText).words,
+          charCount: s.materialText.length,
+        });
+        note = 'Material sync is on. Current material saved to your account.';
+      }
+      const nextState = { ...s, profile: { ...s.profile, materialSync } };
+      setS(nextState);
+      persistState(nextState);
+      return note;
+    } catch (error) {
+      throw accountError(error, 'Material sync could not change just now. Try again.');
+    }
+  }
+
+  async function handleChangePassword({ currentPassword, newPassword }) {
+    const session = getAccountSession();
+    if (!session) throw new Error('Your session has expired. Sign in again.');
+    try {
+      const result = await backendAction('accounts:changePassword', {
+        sessionToken: session.token,
+        currentPassword,
+        newPassword,
+      });
+      return result?.message || 'Password changed. Other devices were signed out.';
+    } catch (error) {
+      throw accountError(error, 'Password could not be changed just now. Try again.');
+    }
+  }
+
   function signInGuest() {
-    const profile = { name: 'Guest student', email: '', guest: true, createdAt: Date.now() };
+    const profile = { name: 'Guest student', email: '', guest: true, account: false, createdAt: Date.now() };
     if (s.lastProfileName && s.lastProfileName !== 'Guest student' && !window.confirm(`This device has StudyPulse data for ${s.lastProfileName}. Continuing as guest will clear that local data. Continue?`)) return;
     const returning = !(s.lastProfileName && s.lastProfileName !== 'Guest student');
-    const nextState = returning ? { ...s, profile, lastProfileName: 'Guest student' } : { ...freshState(), profile, lastProfileName: 'Guest student' };
+    const nextState = returning
+      ? { ...s, profile, lastProfileName: 'Guest student', lastProfileEmail: '' }
+      : { ...freshState(), profile, lastProfileName: 'Guest student', lastProfileEmail: '' };
     setS(nextState);
     persistState(nextState);
     intentionalNavRef.current = '/today.html';
     window.location.assign(intentionalNavRef.current);
   }
-  function signOut() {
+  async function signOut() {
     setNavOpen(false);
+    if (hasAccountSession()) {
+      try { await backendMutation('accounts:logout', {}); } catch {}
+      clearAccountSession();
+    }
     const nextState = { ...s, profile: null, joined: false };
     setS(nextState);
     persistState(nextState);
@@ -631,7 +881,11 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   }
   function resetAll() {
     setNavOpen(false);
-    try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); } catch {}
+    clearAccountSession();
+    try {
+      localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY);
+      localStorage.removeItem('studypulse-guest-identity-v1');
+    } catch {}
     setS(freshState());
     setMembers([]); setMessages([]); setServerResources([]); setCircleData(null); setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current='solo'; setCircleFinished(false); finishedRef.current = false; setCircleCompletion(null); setCircleTimeUpPrompt(false);
     setExplain(''); setQuestion(null); setAnswered([]); setCorrectCount(0);
@@ -704,7 +958,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     let savedWhere = 'on this device';
     if (backendEnabled() && s.profile) {
       try {
-        await backendMutation('identity:ensureGuest', { name: s.profile.name, email: s.profile.email || undefined, isGuest: Boolean(s.profile.guest) });
+        await ensureBackendIdentity();
         await backendMutation('study:saveDiagnostic', {
           course: s.course, topic, customTopic: '', style: s.style,
           confidence: s.confidence, energy: s.energy, sleep: s.sleep, stress: s.stress,
@@ -715,6 +969,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           material: {
             name: s.materialName || '', source: s.materialText ? (s.materialSource === 'upload' ? 'upload' : 'paste') : 'none',
             wordCount: words, charCount: s.materialText.length, contentHash: await sha256Hex(s.materialText),
+            ...(s.profile.account && s.profile.materialSync && s.materialText
+              ? { text: s.materialText.slice(0, 60000) }
+              : {}),
           },
         });
         savedWhere = 'and synced';
@@ -731,7 +988,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       let created = false;
       for (let attempt = 0; attempt < 4 && !created; attempt++) {
         try {
-          await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+          await ensureBackendIdentity();
           await backendMutation('circles:createCircle', {
             code, course: s.course || '', topic: topic || '',
             sharedTargetMinutes: s.plan?.minutes || s.timeAvailable || 25,
@@ -762,7 +1019,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setCircleMsg('');
     if (backendEnabled() && !backendDownRef.current) {
       try {
-        await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+        await ensureBackendIdentity();
         await backendMutation('circles:joinCircle', { code });
       } catch (error) {
         if (backendUnavailable(error)) {
@@ -817,7 +1074,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (!s.joined || !s.circleCode) return;
     if (!backendEnabled()) { setCircleMsg('Choice saved on this device. Circle sync is unavailable until the updated backend is synced.'); return; }
     try {
-      await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+      await ensureBackendIdentity();
       await backendMutation('circles:updateMyCircleSetup', {
         code: s.circleCode,
         minutes: Number(nextPersonal.minutes) || 25,
@@ -1014,7 +1271,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       let allFinished = false;
       if (backendEnabled() && !backendDownRef.current) {
         try {
-          await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
+          await ensureBackendIdentity();
           const result = await backendMutation('study:completeSession', {
             ...(completingCircle && s.joined && s.circleCode ? { code: s.circleCode } : {}),
             clientSessionId: record.id, course: record.course || '', topic: record.topic || '',
@@ -1235,10 +1492,28 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         {s.profile ? (
           <div className="drawer-profile">
             <div className="avatar">{s.profile.name[0]}</div>
-            <div><b>{s.profile.name}</b><span>{s.profile.guest ? 'Guest student' : (s.profile.email || 'Local profile')}</span>
+            <div><b>{s.profile.name}</b><span>{s.profile.account ? s.profile.email : s.profile.guest ? 'Guest student' : (s.profile.email || 'Local profile')}</span>
             {s.circleCode && <span>Circle {s.circleCode}</span>}</div>
           </div>
         ) : <p className="drawer-note">Sign in to start.</p>}
+        {s.profile && (
+          <div className="drawer-account">
+            <div className="drawer-label">{s.profile.account ? 'Account' : 'Keep your work'}</div>
+            <AccountPanel
+              variant="drawer"
+              profile={s.profile}
+              hasLocalData={hasLocalStudyData()}
+              materialWords={matStats.words}
+              onSignUp={handleSignUp}
+              onLogIn={handleLogIn}
+              onForgot={handleForgot}
+              onReset={handleReset}
+              onToggleMaterialSync={handleToggleMaterialSync}
+              onChangePassword={handleChangePassword}
+              onSignOut={signOut}
+            />
+          </div>
+        )}
         <div className="drawer-actions">
           <div className="drawer-label">Actions</div>
           {s.profile && (
@@ -1248,7 +1523,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
             </a>
           )}
           {s.profile && <button onClick={() => { setNavOpen(false); exportBackup(); }}>Export backup</button>}
-          {s.profile && <button onClick={signOut}>Sign out</button>}
+          {s.profile && !s.profile.account && <button onClick={signOut}>Sign out</button>}
           <button className="danger" onClick={resetAll}>Reset profile &amp; all data</button>
         </div>
         <p className="drawer-foot">Study with people. Finish more.</p>
@@ -1353,7 +1628,21 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty,
     question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
     stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,
-    dailyProgress, chartData, chartPts, chartX, signin, setSignin, signInLocal, signInGuest, scrollToId,
+    dailyProgress, chartData, chartPts, chartX, signInGuest, scrollToId,
+    accountPanelProps: {
+      profile: s.profile,
+      hasLocalData: hasLocalStudyData(),
+      materialWords: matStats.words,
+      resetToken,
+      notice: accountNotice,
+      onSignUp: handleSignUp,
+      onLogIn: handleLogIn,
+      onForgot: handleForgot,
+      onReset: handleReset,
+      onToggleMaterialSync: handleToggleMaterialSync,
+      onChangePassword: handleChangePassword,
+      onSignOut: signOut,
+    },
   };
 
   // ---------- Landing / sign in (components/sections/LandingPage.js) ----------

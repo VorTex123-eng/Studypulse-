@@ -27,26 +27,34 @@ export const ensureGuest = mutation({
       .withIndex("by_guestId", (q: any) => q.eq("guestId", guestId))
       .unique();
 
+    // An email that belongs to a password account is never attached to a
+    // guest row. Guest email is unverified and must not shadow an account.
+    let safeEmail = email;
+    if (email) {
+      const rows = await ctx.db.query("users").withIndex("by_email", (q: any) => q.eq("email", email)).collect();
+      if (rows.some((row: any) => row.passwordHash && row.guestId !== guestId)) safeEmail = undefined;
+    }
     if (existing) {
+      if (existing.passwordHash) throw new ConvexError("Sign in to your account to continue");
       if (!constantTimeEqual(existing.tokenHash, hash)) {
         throw new ConvexError("Guest identity could not be verified");
       }
       await ctx.db.patch(existing._id, {
         name,
-        ...(email ? { email } : {}),
-        isGuest: args.isGuest,
+        ...(safeEmail ? { email: safeEmail } : {}),
+        isGuest: true,
         updatedAt: now,
         lastSeenAt: now,
       });
-      return publicUser({ ...existing, name, email: email ?? existing.email, isGuest: args.isGuest, lastSeenAt: now });
+      return publicUser({ ...existing, name, email: safeEmail ?? existing.email, isGuest: true, lastSeenAt: now });
     }
 
     const id = await ctx.db.insert("users", {
       guestId,
       tokenHash: hash,
       name,
-      ...(email ? { email } : {}),
-      isGuest: args.isGuest,
+      ...(safeEmail ? { email: safeEmail } : {}),
+      isGuest: true,
       createdAt: now,
       updatedAt: now,
       lastSeenAt: now,
@@ -59,7 +67,7 @@ export const ensureGuest = mutation({
       totalAnswered: 0,
       updatedAt: now,
     });
-    return publicUser({ _id: id, name, email, isGuest: args.isGuest, createdAt: now, lastSeenAt: now });
+    return publicUser({ _id: id, name, email: safeEmail, isGuest: true, createdAt: now, lastSeenAt: now });
   },
 });
 

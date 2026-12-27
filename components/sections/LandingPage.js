@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import AccountPanel from '../AccountPanel.js';
 
 // Landing page. Route file: app/page.js renders this inside the shared shell.
 // No bottom pill here. Sign in sits in the page.
@@ -50,7 +51,7 @@ function LandingSlideshow() {
   );
 }
 
-export default function LandingPage({ signin, setSignin, signInLocal, signInGuest, scrollToId }) {
+export default function LandingPage({ signInGuest, scrollToId, accountPanelProps }) {
   return (
     <div className="wrap landing-wrap">
       <div className="hero landing-hero" id="welcome">
@@ -64,7 +65,7 @@ export default function LandingPage({ signin, setSignin, signInLocal, signInGues
               <button className="btn lime hero-btn" onClick={() => scrollToId('signin')}>Start free</button>
               <button className="btn ghost hero-btn" onClick={signInGuest}>Continue as guest</button>
             </div>
-            <p className="muted small landing-rise landing-rise-6">No account needed to look around. Your name stays on this device.</p>
+            <p className="muted small landing-rise landing-rise-6">No account needed to look around. Create one when you want your work on another phone.</p>
           </div>
           <LandingSlideshow />
         </div>
@@ -97,19 +98,14 @@ export default function LandingPage({ signin, setSignin, signInLocal, signInGues
       </section>
 
       <section id="signin">
-        <div className="section-no">Start here</div><h2 className="mega">Sign in</h2>
+        <div className="section-no">Start here</div><h2 className="mega">Your account</h2>
         <div className="grid signin-grid">
-          <form className="card" onSubmit={signInLocal}>
-            <h3>Continue with name &amp; email</h3>
-            <label htmlFor="signin-name">Your name</label>
-            <input id="signin-name" name="name" autoComplete="name" placeholder="e.g. Eghosa" value={signin.name} onChange={e => setSignin({ ...signin, name: e.target.value })} required />
-            <label htmlFor="signin-email">Email (optional)</label>
-            <input id="signin-email" name="email" autoComplete="email" type="email" placeholder="you@university.edu" value={signin.email} onChange={e => setSignin({ ...signin, email: e.target.value })} />
-            <button className="btn lime" type="submit">Continue with local profile</button>
-          </form>
+          <div className="card account-card">
+            <AccountPanel variant="landing" onGuest={signInGuest} {...accountPanelProps} />
+          </div>
           <div className="card dark">
-            <h3>Just looking?</h3>
-            <p>Start now. Add your name later if you want.</p>
+            <h3>Guest first is fine</h3>
+            <p>Start as guest, upload your material, join a circle. When you create an account later, that same diagnostic, circle and progress are kept. Nothing starts again.</p>
             <button className="btn lime" onClick={signInGuest}>Continue as guest</button>
           </div>
         </div>

@@ -325,6 +325,145 @@ describe("StudyPulse Convex Phase 1", () => {
     expect(deleted.circle.sharedMaterialText).toBe("");
   });
 
+
+  test("real account upgrade preserves identity, login second device, logout and reset", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.circles.createCircle, {
+      ...ada, code: "ACCT12", course: "CHM101", topic: "Periodicity",
+      sharedTargetMinutes: 25, intensity: "steady",
+    });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "ACCT12" });
+    await t.mutation(api.study.saveDiagnostic, {
+      ...ada, course: "CHM101", topic: "Periodicity", customTopic: "", style: "worked-example",
+      confidence: 3, energy: 3, sleep: 7, stress: 2, timeAvailable: 30, calendar: "",
+      answers: {}, scoreBefore: 50,
+      plan: {
+        minutes: 25, intensity: "steady", gapFocus: "weak parts", recovery: null,
+        why: ["Fits today."], topic: "Periodicity", style: "worked-example",
+        difficultyStart: 1, burnoutRisk: "low",
+      },
+      material: { name: "notes.txt", source: "upload", wordCount: 120, charCount: 800, contentHash: sha256Hex("periodicity notes") },
+    });
+    await t.mutation(api.study.completeSession, {
+      ...ada, code: "ACCT12", clientSessionId: "acct-1", course: "CHM101", topic: "Periodicity",
+      minutes: 20, correct: 3, answered: 4, score: 75, energy: 3, stress: 2,
+      fuzzy: "", reflection: "Clearer", completedAt: Date.now(),
+    });
+    const guestState = await t.query(api.study.getMyState, ada);
+    const guestUserId = guestState.user.id;
+
+    await expect(t.action(api.accounts.signUp, {
+      ...ada, name: "Ada", email: "ada@example.com", password: "short",
+    })).rejects.toThrow(/at least 10/);
+
+    const signedUp = await t.action(api.accounts.signUp, {
+      ...ada, name: "Ada", email: "Ada@Example.com", password: "CircleFocus!42", materialSync: true,
+    });
+    expect(signedUp.user.id).toBe(guestUserId);
+    expect(signedUp.user.account).toBe(true);
+    expect(signedUp.user.isGuest).toBe(false);
+    expect(signedUp.upgraded).toBe(true);
+    expect(signedUp.preserved).toMatchObject({ diagnostic: true, circles: 1, sessions: 1, totalMinutes: 20 });
+    expect(signedUp.sessionToken).toMatch(/^[a-f0-9]{64}$/);
+
+    // Guest credential is revoked after upgrade.
+    await expect(t.query(api.study.getMyState, ada)).rejects.toThrow(/could not be verified|Sign in/);
+    await expect(t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true }))
+      .rejects.toThrow(/Sign in to your account/);
+
+    // Duplicate email cannot take the account, even from another guest.
+    await expect(t.action(api.accounts.signUp, {
+      ...tunde, name: "Other", email: "ada@example.com", password: "DifferentFocus!42",
+    })).rejects.toThrow(/already exists/);
+
+    // Wrong password and unknown email share one message.
+    await expect(t.action(api.accounts.logIn, { email: "ada@example.com", password: "WrongFocus!42" }))
+      .rejects.toThrow(/Email or password is incorrect/);
+    await expect(t.action(api.accounts.logIn, { email: "nobody@example.com", password: "WrongFocus!42" }))
+      .rejects.toThrow(/Email or password is incorrect/);
+
+    // Second device: fresh login restores diagnostic, circle and progress.
+    const second = await t.action(api.accounts.logIn, { email: "ada@example.com", password: "CircleFocus!42" });
+    const secondState = await t.query(api.study.getMyState, { sessionToken: second.sessionToken });
+    expect(secondState.user.id).toBe(guestUserId);
+    expect(secondState.diagnostic.course).toBe("CHM101");
+    expect(secondState.circles.map((c: any) => c.code)).toEqual(["ACCT12"]);
+    expect(secondState.progress.totalSessions).toBe(1);
+    const circle = await t.query(api.circles.getCircle, { sessionToken: second.sessionToken, code: "ACCT12" });
+    expect(circle.members).toHaveLength(2);
+
+    // Material text syncs only because the account opted in.
+    await t.mutation(api.study.syncMaterialText, {
+      sessionToken: second.sessionToken, name: "notes.txt", source: "upload",
+      text: "Atomic radius decreases across a period.", contentHash: sha256Hex("periodicity notes"),
+      wordCount: 6, charCount: 41,
+    });
+    const withMaterial = await t.query(api.study.getMyState, { sessionToken: signedUp.sessionToken });
+    expect(withMaterial.materials[0].text).toContain("Atomic radius");
+
+    // Logout revokes only that session.
+    await t.mutation(api.accounts.logout, { sessionToken: second.sessionToken });
+    await expect(t.query(api.study.getMyState, { sessionToken: second.sessionToken }))
+      .rejects.toThrow(/session has expired/);
+    await expect(t.query(api.study.getMyState, { sessionToken: signedUp.sessionToken })).resolves.toBeTruthy();
+
+    // Reset request is honest when no email provider is configured.
+    const resetRequest = await t.action(api.accounts.requestPasswordReset, { email: "ada@example.com" });
+    expect(resetRequest.emailConfigured).toBe(false);
+    expect(resetRequest.message).toContain("no email was sent");
+
+    // Expired reset token cannot be used; a fresh one can, once.
+    const expiredToken = "a".repeat(64);
+    await t.run(async (ctx: any) => {
+      await ctx.db.insert("passwordResets", {
+        userId: guestUserId, tokenHash: sha256Hex(`studypulse-reset-v1:${expiredToken}`),
+        createdAt: Date.now() - 60_000, expiresAt: Date.now() - 1000,
+      });
+    });
+    await expect(t.action(api.accounts.resetPassword, { token: expiredToken, password: "NewFocus!4242" }))
+      .rejects.toThrow(/invalid or has expired/);
+    const freshToken = "b".repeat(64);
+    await t.run(async (ctx: any) => {
+      await ctx.db.insert("passwordResets", {
+        userId: guestUserId, tokenHash: sha256Hex(`studypulse-reset-v1:${freshToken}`),
+        createdAt: Date.now(), expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+    });
+    const reset = await t.action(api.accounts.resetPassword, { token: freshToken, password: "NewFocus!4242" });
+    expect(reset.user.id).toBe(guestUserId);
+    await expect(t.action(api.accounts.resetPassword, { token: freshToken, password: "NewFocus!4242" }))
+      .rejects.toThrow(/invalid or has expired/);
+    // Old sessions were revoked by the reset.
+    await expect(t.query(api.study.getMyState, { sessionToken: signedUp.sessionToken }))
+      .rejects.toThrow(/session has expired/);
+    const relogin = await t.action(api.accounts.logIn, { email: "ada@example.com", password: "NewFocus!4242" });
+    expect(relogin.user.id).toBe(guestUserId);
+
+    // Password is never stored in plaintext.
+    await t.run(async (ctx: any) => {
+      const user = await ctx.db.get(guestUserId);
+      expect(user.passwordHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(JSON.stringify(user)).not.toContain("NewFocus!4242");
+      const sessions = await ctx.db.query("authSessions").collect();
+      expect(JSON.stringify(sessions)).not.toContain(relogin.sessionToken);
+    });
+  });
+
+  test("login rate limit locks after repeated failures", async () => {
+    const t = convexTest(schema, modules);
+    await t.action(api.accounts.signUp, {
+      ...ada, name: "Ada", email: "ada@example.com", password: "CircleFocus!42",
+    });
+    for (let i = 0; i < 5; i++) {
+      await expect(t.action(api.accounts.logIn, { email: "ada@example.com", password: "WrongFocus!42" }))
+        .rejects.toThrow(/incorrect/);
+    }
+    await expect(t.action(api.accounts.logIn, { email: "ada@example.com", password: "CircleFocus!42" }))
+      .rejects.toThrow(/Too many attempts/);
+  });
+
   test("validation rejects bad codes and impossible scores", async () => {
     const t = convexTest(schema, modules);
     await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });

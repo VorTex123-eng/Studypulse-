@@ -161,3 +161,57 @@ Never commit a real key. `.env.example` stays blank.
 ## Circle finish flow
 
 Finishing a Circle Session saves progress once, marks that member finished, notifies everyone else in the Dynamic Island, and shows a completion summary inside Circle. The finished member remains in the workspace, can see who is still focusing, encourage or message them, view progress, stay, or leave. Timer zero with a reflection saves automatically. Timer zero without a reflection or fuzzy point stops at 00:00 and prompts Reflect now or Finish now, with no silent save or notification. Everyone finishing does not kick members back to setup. Admin end returns everyone to setup and keeps the group and code. Admin delete exits everyone and invalidates the code.
+
+## Real accounts
+
+Email and password accounts live in `convex/accounts.ts`. Guest mode
+remains. Creating an account from a guest session attaches the account
+to the same user row, so diagnostic, material metadata, circle
+membership and progress keep the same identity, and the guest token is
+revoked at upgrade. Signing in on another phone restores diagnostic,
+circle membership, sessions and progress from `study:getMyState`.
+
+Security shape:
+
+- Passwords are hashed server-side in a Convex action with
+  PBKDF2-HMAC-SHA256, 600,000 iterations, random 16-byte salt. Plaintext
+  passwords are never stored, returned, or kept in local state.
+- Strong password policy on client and server: 10 to 128 characters,
+  at least three of lowercase, uppercase, number and symbol, no common
+  passwords, no email name or first name inside.
+- Session tokens are random 32-byte values. Only the SHA-256 hash is
+  stored in `authSessions`, with a 30-day expiry. Logout revokes the
+  session server-side. Password reset and password change revoke other
+  sessions.
+- Duplicate account emails are refused. Guest email is unverified and
+  never shadows an account email.
+- Rate limits in `authAttempts`: 5 failed logins per email in 15
+  minutes locks login for 15 minutes; 5 failed signups per email in an
+  hour locks signup for an hour; 3 reset requests per email per hour.
+  Wrong password and unknown email return the same message.
+- Every authenticated Convex function goes through `requireUser`,
+  which accepts either a guest identity or an account session, never
+  client-supplied user ids. Circle reads and writes also require
+  membership, admin actions require the circle owner, board marks
+  require membership or ownership, and notifications can only be read
+  by their recipient.
+
+Material sync is opt-in per account. With it on, material text is saved
+to the account (60,000 character cap) and restored on another phone.
+With it off, material text stays on the device and any synced text is
+removed. AI consent remains a separate control.
+
+### Password reset email
+
+Reset tokens are random 32-byte values, stored hashed in
+`passwordResets`, single use, 30-minute expiry. No email provider is
+configured yet, so the UI honestly says no email was sent. To turn
+sending on, set these environment variables on the Convex deployment
+(not Vercel, never in chat or git):
+
+- `RESEND_API_KEY`: Resend API key.
+- `STUDYPULSE_EMAIL_FROM`: verified sender, for example
+  `StudyPulse <hello@yourdomain>`.
+- `STUDYPULSE_APP_URL`: optional, defaults to the production site.
+
+Email verification is not live yet. The account panel says so plainly.

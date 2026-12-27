@@ -27,6 +27,7 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 - `api/circle.js` is a standalone Vercel Function for circle presence, messages and resources. Static HTML still calls `/api/circle` and `/api/ai`.
 - Convex schema and functions live in `convex/` and are deployed to the separate StudyPulse Convex project. The frontend flag points at its dev deployment. See `BACKEND.md`.
 - Progress is saved in localStorage. You can export a backup.
+- Real email and password accounts are in `convex/accounts.ts`. Guest mode remains, and upgrading a guest keeps the same diagnostic, material, circle and progress identity. Signing in on another phone restores account state. Material text sync is opt-in per account. Password reset tokens are single use with a 30-minute expiry; reset email sending is pending provider setup and the UI says so honestly. See `BACKEND.md`.
 
 The design uses charcoal, off-white, ash and lime. Lime is an accent, not a full background. The bottom pill keeps the main sections near your thumb.
 
