@@ -50,6 +50,51 @@ describe("StudyPulse Convex Phase 1", () => {
     expect(circle.resources[0].helpfulCount).toBe(1);
   });
 
+
+  test("joined guest is ready and encourage or nudge never removes members", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Guest student", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Guest student", isGuest: true });
+    await t.mutation(api.circles.createCircle, {
+      ...ada, code: "PRES12", course: "CHM101", topic: "Atomic Theory",
+      sharedTargetMinutes: 25, intensity: "steady",
+    });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "PRES12" });
+
+    let circle = await t.query(api.circles.getCircle, { ...ada, code: "PRES12" });
+    expect(circle.members).toHaveLength(2);
+    const guest = circle.members.find((member: any) => !member.isAdmin);
+    expect(guest.status).toBe("ready");
+
+    // Simulate a stale stored idle status with a fresh lastSeenAt.
+    await t.run(async (ctx: any) => {
+      const rows = await ctx.db.query("presence").collect();
+      for (const row of rows) await ctx.db.patch(row._id, { status: "idle", lastSeenAt: Date.now() });
+    });
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "PRES12" });
+    expect(circle.members.every((member: any) => member.status === "ready")).toBe(true);
+
+    await t.mutation(api.circles.sendMessage, {
+      ...ada, code: "PRES12", kind: "encourage",
+      text: "Guest student, keep going. You are close.", targetUserId: guest.id,
+    });
+    await t.mutation(api.circles.sendMessage, {
+      ...ada, code: "PRES12", kind: "nudge",
+      text: "Guest student, still with us? Start when ready.", targetUserId: guest.id,
+    });
+    await t.mutation(api.circles.sendMessage, {
+      ...tunde, code: "PRES12", kind: "chat", text: "Still here.",
+    });
+
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "PRES12" });
+    expect(circle.members).toHaveLength(2);
+    expect(circle.members.map((member: any) => member.id)).toContain(guest.id);
+    const guestView = await t.query(api.circles.getCircle, { ...tunde, code: "PRES12" });
+    expect(guestView.members).toHaveLength(2);
+    expect(guestView.notifications.some((n: any) => n.kind === "encourage")).toBe(true);
+    expect(guestView.notifications.some((n: any) => n.kind === "nudge")).toBe(true);
+  });
+
   test("diagnostic, material metadata, idempotent session and progress", async () => {
     const t = convexTest(schema, modules);
     await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", email: "ada@example.com", isGuest: false });

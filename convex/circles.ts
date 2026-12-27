@@ -105,7 +105,14 @@ async function joinInternal(ctx: any, circle: any, user: any, role: "owner" | "m
     await addActivity(ctx,circle._id,user._id,"joined",joinedText);
     await notifyCircleMembers(ctx, circle, user, "member-joined", joinedText, false);
   }
-  await upsertPresence(ctx, circle, user);
+  const priorPresence = await ctx.db
+    .query("presence")
+    .withIndex("by_circleId_and_userId", (q: any) => q.eq("circleId", circle._id).eq("userId", user._id))
+    .unique();
+  await upsertPresence(ctx, circle, user, {
+    status: priorPresence?.status === "focusing" ? "focusing" : "ready",
+    progress: priorPresence?.status === "focusing" ? priorPresence.progress : 0,
+  });
   return { circleId: circle._id, code: circle.code, role: existing?.role ?? role };
 }
 
@@ -274,7 +281,7 @@ export const getCircle = query({
           isAdmin: circle.ownerId===row.userId || row.role==="owner",
           muted: Boolean(row.muted),
           joinedAt: row.joinedAt,
-          status: !presence ? "away" : Date.now()-presence.lastSeenAt>300000 ? "away" : Date.now()-presence.lastSeenAt>90000 ? "idle" : presence.status,
+          status: !presence ? "away" : Date.now()-presence.lastSeenAt>300000 && presence.status!=="finished" ? "away" : Date.now()-presence.lastSeenAt>90000 && presence.status!=="finished" ? "idle" : presence.status==="idle"||presence.status==="away" ? "ready" : presence.status,
           topic: presence?.topic ?? circle.topic,
           progress: presence?.progress ?? 0,
           checkin: presence?.checkin ?? "",
@@ -288,6 +295,7 @@ export const getCircle = query({
           lastSeenAt: presence?.lastSeenAt ?? row.lastSeenAt,
         };
       });
+    members.sort((a: any, b: any) => (a.joinedAt || 0) - (b.joinedAt || 0) || String(a.id).localeCompare(String(b.id)));
     const nameFor = async (userId: string) => users.get(userId)?.name ?? (await ctx.db.get(userId))?.name ?? "Student";
     const messages = [];
     for (const row of [...messageRows].reverse()) {

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildPlan, nextDifficulty } from '../lib/plan.js';
 import { freshState, progressSummary, makeRoomCode, aggregateSessionsByDay } from '../lib/state.js';
 import { materialStats, extractMaterialFile } from '../lib/material.js';
-import { backendEnabled, backendMutation, backendQuery, backendUnavailable, cleanBackendError, isStaleCircleError, sha256Hex, subscribeBackend } from '../lib/backend.js';
+import { backendEnabled, backendMutation, backendQuery, backendUnavailable, cleanBackendError, functionMissing, isStaleCircleError, sha256Hex, subscribeBackend } from '../lib/backend.js';
+import { mergeMembers, withDisplayStatus } from '../lib/circlePresence.js';
 import NotificationIsland from './NotificationIsland.js';
 import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } from '../lib/ai.js';
 import { buildDiagnosticReport, diagnosticSignature } from '../lib/diagnostic.js';
@@ -164,6 +165,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const backendSyncedRef = useRef('');
   // Set when Convex is enabled but unreachable or connection is interrupted. Circle flows then use the temporary /api/circle sync and say so.
   const backendDownRef = useRef(false);
+  // True once a real Convex circle snapshot has arrived. From then on
+  // temporary-sync snapshots must never replace the member list.
+  const convexSeenRef = useRef(false);
   useEffect(() => {
     if (!loaded || !s.profile || !backendEnabled()) return;
     const syncKey = `${s.profile.name}|${s.profile.email || ''}|${s.profile.guest}`;
@@ -362,6 +366,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const nextState = { ...stateRef.current, joined: false, circleCode: '', circleNotice: message };
     setS(nextState);
     persistState(nextState);
+    convexSeenRef.current = false;
     setCircleData(null); setMembers([]); setMessages([]); setServerResources([]);
     setCircleMsg(message);
   }
@@ -396,6 +401,13 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           if (isStaleCircleError(error)) clearStaleCircle(); else setCircleMsg(cleanBackendError(error));
           return null;
         }
+        if (functionMissing(error)) {
+          // A newer function is not synced yet. Core circle sync stays
+          // on Convex; do not reroute heartbeat or nudges into
+          // temporary sync, whose member list made people disappear.
+          setCircleMsg('That circle action needs the updated live backend. Run the Convex sync, then try again.');
+          return null;
+        }
         // Backend unreachable: fall through
         // to the temporary sync below instead of breaking the circle.
         backendDownRef.current = true; setBackendDown(true);
@@ -408,7 +420,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         body: JSON.stringify({ code, action, memberId: memberId.current, name: s.profile?.name || 'Student', topic, progress: circleFinished ? 100 : (sessionMode === 'circle' ? myProgress : 0), status: timer ? 'studying' : 'ready', checkin: s.checkin, ...extra }),
       });
       const d = await r.json();
-      if (d.members) { setMembers(d.members); setMessages(d.messages || []); setServerResources(d.resources || []); }
+      if (d.members && !convexSeenRef.current) { setMembers(mergeMembers([], d.members)); setMessages(d.messages || []); setServerResources(d.resources || []); }
       return d;
     } catch { setCircleMsg('Circle could not sync just now. Your page still works. Try again in a moment.'); return null; }
   }
@@ -469,7 +481,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         try {
           const r = await fetch(`/api/circle?code=${encodeURIComponent(s.circleCode)}`);
           const d = await r.json();
-          if (d.members) { setMembers(d.members); setMessages(d.messages || []); setServerResources(d.resources || []); }
+          if (d.members && !convexSeenRef.current) { setMembers(mergeMembers([], d.members)); setMessages(d.messages || []); setServerResources(d.resources || []); }
         } catch {}
         circleCall('heartbeat');
       }, 4000);
@@ -499,7 +511,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
             return { ...prev, circlePersonal: { ...current, minutes: setup.minutes ?? current.minutes, energy: setup.energy ?? current.energy, intensity: setup.intensity ?? current.intensity, materialChoice: setup.materialChoice ?? current.materialChoice } };
           });
         }
-        setMembers((d.members || []).map(m => ({ ...m, online: Date.now() - m.lastSeenAt < 45000 })));
+        convexSeenRef.current = true;
+        if (backendDownRef.current) { backendDownRef.current = false; setBackendDown(false); }
+        setMembers(prev => mergeMembers(prev, withDisplayStatus(d.members || []), { authoritative: true, convexSeen: true }));
         setMessages(d.messages || []);
         setServerResources(d.resources || []);
         setCircleData(d);
@@ -539,7 +553,10 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           else setCircleMsg('Circle live sync paused. Your page still works.');
         });
       const iv = setInterval(() => circleCall('heartbeat'), 15000);
-      return () => { cancelled = true; unsubscribe?.(); clearInterval(iv); if (pollIv) clearInterval(pollIv); };
+      const onVisible = () => { if (document.visibilityState === 'visible') circleCall('heartbeat'); };
+      document.addEventListener('visibilitychange', onVisible);
+      window.addEventListener('focus', onVisible);
+      return () => { cancelled = true; unsubscribe?.(); clearInterval(iv); if (pollIv) clearInterval(pollIv); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); };
     }
     startPolling();
     return () => { if (pollIv) clearInterval(pollIv); };
@@ -798,7 +815,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const nextPersonal = { ...circlePersonal, ...patch };
     up({ circlePersonal: nextPersonal });
     if (!s.joined || !s.circleCode) return;
-    if (!backendEnabled() || backendDownRef.current) { setCircleMsg('Choice saved on this device. Circle sync is unavailable until the updated backend is synced.'); return; }
+    if (!backendEnabled()) { setCircleMsg('Choice saved on this device. Circle sync is unavailable until the updated backend is synced.'); return; }
     try {
       await backendMutation('identity:ensureGuest', { name: s.profile?.name || 'Student', email: s.profile?.email || undefined, isGuest: Boolean(s.profile?.guest) });
       await backendMutation('circles:updateMyCircleSetup', {
@@ -809,7 +826,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         materialChoice: nextPersonal.materialChoice || 'mine',
       });
     } catch (error) {
-      if (backendUnavailable(error)) { backendDownRef.current = true; setBackendDown(true); setCircleMsg('Choice saved on this device. Circle sync is unavailable until the updated backend is synced.'); }
+      if (backendUnavailable(error)) { setCircleMsg('Choice saved on this device. Circle sync is unavailable until the updated backend is synced.'); }
       else setCircleMsg(cleanBackendError(error, 'Personal circle setup could not sync just now.'));
     }
   }
@@ -1254,9 +1271,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       )}
     </>;
   }
-  const realMembers = members.filter(m => m.id !== memberId.current && m.id !== circleData?.me?.id);
+  const realMembers = withDisplayStatus(members.filter(m => m.id !== memberId.current && m.id !== circleData?.me?.id), nowTick);
   const allMembers = [
-    ...(s.joined && s.profile ? [{ id: circleData?.me?.id || 'me', name: `${s.profile.name} (you)`, topic, progress: circleFinished ? 100 : (sessionMode === 'circle' ? myProgress : 0), status: circleFinished ? 'finished' : (timer && sessionMode === 'circle') ? 'focusing' : (circleData?.members?.find(m => m.id === circleData?.me?.id)?.status || 'ready'), checkin: s.checkin, online: true, isAdmin: Boolean(circleData?.me?.isAdmin), role: circleData?.me?.isAdmin ? 'owner' : 'member', lastSeenAt: Date.now() }] : []),
+    ...(s.joined && s.profile ? [{ id: circleData?.me?.id || 'me', name: `${s.profile.name} (you)`, topic, progress: circleFinished ? 100 : (sessionMode === 'circle' ? myProgress : 0), status: circleFinished ? 'finished' : (timer && sessionMode === 'circle') ? 'focusing' : 'ready', checkin: s.checkin, online: true, isAdmin: Boolean(circleData?.me?.isAdmin), role: circleData?.me?.isAdmin ? 'owner' : 'member', lastSeenAt: Date.now() }] : []),
     ...realMembers,
   ];
   const peerCount = allMembers.length - (s.joined ? 1 : 0);
