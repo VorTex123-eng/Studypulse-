@@ -18,8 +18,8 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 ## Tech
 
 - Next.js App Router with static export (`output: 'export'` in `next.config.mjs`).
-- `npm run build` writes actual connected HTML files to `out/`: `index.html`, `diagnostic.html`, `today.html`, `circle.html`, `session.html`, `board.html` and `progress.html`.
-- The bottom pill links directly to Today, Circle, Session, Board and Progress. Diagnostic is a secondary side drawer action and links to `/diagnostic.html`. Sign-in and guest land on Today, and unfinished Diagnostic does not block any section.
+- `npm run build` writes actual connected HTML files to `out/`: `index.html`, `account.html`, `diagnostic.html`, `today.html`, `circle.html`, `session.html`, `board.html` and `progress.html`.
+- The bottom pill links directly to Today, Circle, Session, Board and Progress. Diagnostic is a secondary side drawer action and links to `/diagnostic.html`. The drawer shows account status and a Sign up / Sign in or Account settings button only; all account forms live on dedicated `/account.html`. Account entry preserves the return page and circle invite, then lands back there or on Today. Unfinished Diagnostic does not block any section.
 - `components/StudyPulseApp.js` is only the shared shell: state, header, side drawer, bottom pill and floating button. No section screen code lives there.
 - `lib/plan.js` has the plan rules. They are simple and tested.
 - No preset course, topic, questions, peers or resources. A new user starts clean.
@@ -27,7 +27,7 @@ Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 - `api/circle.js` is a standalone Vercel Function for circle presence, messages and resources. Static HTML still calls `/api/circle` and `/api/ai`.
 - Convex schema and functions live in `convex/` and are deployed to the separate StudyPulse Convex project. The frontend flag points at its dev deployment. See `BACKEND.md`.
 - Progress is saved in localStorage. You can export a backup.
-- Real email and password accounts are in `convex/accounts.ts`. Guest mode remains, and upgrading a guest keeps the same diagnostic, material, circle and progress identity. Signing in on another phone restores account state. Material text sync is opt-in per account. Password reset tokens are single use with a 30-minute expiry; reset email sending is pending provider setup and the UI says so honestly. See `BACKEND.md`.
+- Real email and password accounts are in `convex/accounts.ts`, with create, sign in, forgot/reset, guest upgrade and signed-in settings on `account.html`. Guest mode remains, and upgrading a guest keeps the same diagnostic, material, circle and progress identity. Signing in on another phone restores account state. Material text sync is opt-in per account. Password reset tokens are single use with a 30-minute expiry; reset email sending is pending provider setup and the UI says so honestly. See `BACKEND.md`.
 
 The design uses charcoal, off-white, ash and lime. Lime is an accent, not a full background. The bottom pill keeps the main sections near your thumb.
 
@@ -38,6 +38,7 @@ One file per page. Open the file, see that page.
 | Page | Connected HTML file | Source route | Screen code |
 |---|---|---|---|
 | Landing | `out/index.html` at `/index.html` | `app/page.js` | `components/sections/LandingPage.js` |
+| Account | `out/account.html` at `/account.html` | `app/account/page.js` | `components/sections/AccountPage.js` |
 | Diagnostic | `out/diagnostic.html` at `/diagnostic.html` | `app/diagnostic/page.js` | `components/sections/DiagnosticPage.js` |
 | Today | `out/today.html` at `/today.html` | `app/today/page.js` | `components/sections/TodayPage.js` |
 | Circle | `out/circle.html` at `/circle.html` | `app/circle/page.js` | `components/sections/CirclePage.js` |

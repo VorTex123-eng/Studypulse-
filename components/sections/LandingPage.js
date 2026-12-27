@@ -1,9 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
-import AccountPanel from '../AccountPanel.js';
+import { accountHref } from '../../lib/accountRoute.js';
 
 // Landing page. Route file: app/page.js renders this inside the shared shell.
-// No bottom pill here. Sign in sits in the page.
+// No bottom pill or account form here. Sign up / sign in links go to the
+// dedicated account.html page, like a real application.
 const SLIDES = [
   { src: '/images/study-8199602.jpg', tag: 'The problem', caption: 'Studying alone is easy to put off.', alt: 'Three students resting their heads by a stack of books in a library' },
   { src: '/images/study-5940844.jpg', tag: 'The circle', caption: 'A small circle keeps you showing up.', alt: 'Five students talking around a table in a bright library' },
@@ -51,7 +52,7 @@ function LandingSlideshow() {
   );
 }
 
-export default function LandingPage({ signInGuest, scrollToId, accountPanelProps }) {
+export default function LandingPage({ signInGuest, accountRoute }) {
   return (
     <div className="wrap landing-wrap">
       <div className="hero landing-hero" id="welcome">
@@ -62,10 +63,10 @@ export default function LandingPage({ signInGuest, scrollToId, accountPanelProps
             <p className="lede landing-rise landing-rise-4">Most students do not fail because notes are missing. They fail because studying alone is lonely, plans ignore tired days, and nobody notices when they stop.</p>
             <p className="lede landing-rise landing-rise-5">StudyPulse fixes that. A small circle of classmates, and one session you can actually finish. The Diagnostic is where you upload your school materials, so your plan is built from your real course, topic, energy and time.</p>
             <div className="hero-actions landing-rise landing-rise-6">
-              <button className="btn lime hero-btn" onClick={() => scrollToId('signin')}>Start free</button>
+              <a className="btn lime hero-btn" href={accountHref({ mode: 'create', join: accountRoute?.join })}>Start free</a>
               <button className="btn ghost hero-btn" onClick={signInGuest}>Continue as guest</button>
             </div>
-            <p className="muted small landing-rise landing-rise-6">No account needed to look around. Create one when you want your work on another phone.</p>
+            <p className="muted small landing-rise landing-rise-6">No account needed to look around. Create one when you want your work on another phone. Already have one? <a className="landing-account-link" href={accountHref({ mode: 'login', join: accountRoute?.join })}>Sign in</a>.</p>
           </div>
           <LandingSlideshow />
         </div>
@@ -93,15 +94,21 @@ export default function LandingPage({ signInGuest, scrollToId, accountPanelProps
           <div className="kicker" style={{ color: '#a7a7ae' }}>Who it is for</div>
           <h3 className="who-title">University students with big classes, small time and tired evenings.</h3>
           <p style={{ color: '#c9c9cf' }}>If you keep planning four hour sessions and doing none, this is for you. If study groups keep dying after one week, this is for you. Start with one topic, one circle, one finished session.</p>
-          <button className="btn lime" onClick={() => scrollToId('signin')}>Create your circle</button>
+          <a className="btn lime" href={accountHref({ mode: 'create', next: '/circle.html', join: accountRoute?.join })}>Create your circle</a>
         </div>
       </section>
 
       <section id="signin">
-        <div className="section-no">Start here</div><h2 className="mega">Your account</h2>
+        <div className="section-no">Start here</div><h2 className="mega">Your account, on its own page</h2>
+        <p className="sub">Create an account or sign in on the account page. No forms squeezed into menus.</p>
         <div className="grid signin-grid">
-          <div className="card account-card">
-            <AccountPanel variant="landing" onGuest={signInGuest} {...accountPanelProps} />
+          <div className="card account-entry-card">
+            <h3>New to StudyPulse?</h3>
+            <p className="muted">Create an account so your diagnostic, circle and progress follow you to another phone.</p>
+            <div className="account-entry-actions">
+              <a className="btn lime" href={accountHref({ mode: 'create', join: accountRoute?.join })}>Create account</a>
+              <a className="btn ghost" href={accountHref({ mode: 'login', join: accountRoute?.join })}>Sign in</a>
+            </div>
           </div>
           <div className="card dark">
             <h3>Guest first is fine</h3>

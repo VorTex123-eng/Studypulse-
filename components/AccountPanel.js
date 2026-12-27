@@ -2,11 +2,10 @@
 import { useEffect, useState } from 'react';
 import { emailLooksValid, normalizeEmail, passwordChecks, passwordProblem } from '../lib/account.js';
 
-// Account UI for landing and the side drawer. One panel, clear states:
-// create (fresh or guest upgrade), sign in, forgot, reset, and the
-// signed-in account view with material sync and change password.
+// Account UI for the dedicated account.html page only. One panel, clear
+// states: create (fresh or guest upgrade), sign in, forgot, reset, and
+// signed-in settings with material sync and change password.
 export default function AccountPanel({
-  variant = 'landing',
   profile = null,
   hasLocalData = false,
   materialWords = 0,
@@ -21,8 +20,9 @@ export default function AccountPanel({
   onToggleMaterialSync,
   onChangePassword,
   onSignOut,
+  onModeChange,
 }) {
-  const [mode, setMode] = useState(resetToken ? 'reset' : initialMode);
+  const [mode, setMode] = useState(resetToken ? 'reset' : ['create', 'login', 'forgot'].includes(initialMode) ? initialMode : 'create');
   const [name, setName] = useState(profile && !profile.guest ? profile.name : '');
   const [email, setEmail] = useState(profile?.email || '');
   const [password, setPassword] = useState('');
@@ -33,30 +33,52 @@ export default function AccountPanel({
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState(notice || '');
   const [msgKind, setMsgKind] = useState(notice ? 'info' : '');
-  const idPrefix = variant === 'drawer' ? 'drawer-account' : 'account';
+  const [successAction, setSuccessAction] = useState(null);
+  const idPrefix = 'account';
   const isUpgrade = Boolean(profile && !profile.account);
   const checks = passwordChecks(password, email, name);
 
   useEffect(() => { if (resetToken) setMode('reset'); }, [resetToken]);
+  useEffect(() => {
+    if (!resetToken && ['create', 'login', 'forgot'].includes(initialMode)) setMode(initialMode);
+  }, [initialMode, resetToken]);
+  useEffect(() => {
+    if (notice) {
+      setMsg(notice);
+      setMsgKind('info');
+      setSuccessAction(null);
+    }
+  }, [notice]);
   useEffect(() => { setMaterialSync(Boolean(profile?.materialSync)); }, [profile?.materialSync]);
 
   function switchMode(next) {
     setMode(next);
     setPassword('');
     setConfirm('');
+    setCurrentPassword('');
     setMsg('');
     setMsgKind('');
+    setSuccessAction(null);
+    onModeChange?.(next);
   }
 
   async function run(kind, work) {
     setBusy(kind);
     setMsg('');
     setMsgKind('');
+    setSuccessAction(null);
     try {
-      const message = await work();
+      const result = await work();
+      const message = typeof result === 'string' ? result : result?.message;
       if (message) {
         setMsg(message);
         setMsgKind('ok');
+      }
+      if (result && typeof result === 'object' && result.redirectTo) {
+        setSuccessAction({
+          href: result.redirectTo,
+          label: result.redirectLabel || 'Continue',
+        });
       }
     } catch (error) {
       setMsg(error?.message || 'Something went wrong. Try again.');
@@ -166,7 +188,12 @@ export default function AccountPanel({
   );
 
   const message = msg ? (
-    <p className={`account-msg ${msgKind}`} role={msgKind === 'error' ? 'alert' : 'status'}>{msg}</p>
+    <div className={`account-msg ${msgKind}`} role={msgKind === 'error' ? 'alert' : 'status'}>
+      <span>{msg}</span>
+      {successAction && (
+        <a className="btn lime account-continue" href={successAction.href}>{successAction.label}</a>
+      )}
+    </div>
   ) : null;
 
   if (profile?.account) {
@@ -175,6 +202,8 @@ export default function AccountPanel({
       : '';
     return (
       <div className="account-panel">
+        <h3>Account settings</h3>
+        <p className="muted small">Your account, material sync and password live here, on their own page.</p>
         <div className="account-status">
           <b>Account active</b>
           <span>{profile.email}</span>
@@ -219,7 +248,7 @@ export default function AccountPanel({
 
   return (
     <div className="account-panel">
-      {variant === 'landing' && mode !== 'reset' && (
+      {mode !== 'reset' && (
         <div className="account-tabs" role="tablist" aria-label="Account options">
           <button type="button" role="tab" aria-selected={mode === 'create'} className={mode === 'create' ? 'on' : ''} onClick={() => switchMode('create')}>
             Create account
@@ -310,7 +339,7 @@ export default function AccountPanel({
         </form>
       )}
 
-      {variant === 'landing' && onGuest && mode !== 'reset' && (
+      {onGuest && mode !== 'reset' && !successAction && (
         <div className="account-guest">
           <span>Just looking?</span>
           <button className="btn ghost" type="button" onClick={onGuest}>Continue as guest</button>

@@ -164,8 +164,12 @@ Finishing a Circle Session saves progress once, marks that member finished, noti
 
 ## Real accounts
 
-Email and password accounts live in `convex/accounts.ts`. Guest mode
-remains. Creating an account from a guest session attaches the account
+Email and password accounts live in `convex/accounts.ts`. The account
+forms live only on dedicated `account.html` (`mode=create|login|forgot|reset|settings`);
+the side drawer shows status and links there, and landing links there
+too. Return destination and pending circle invite survive account
+entry. Old reset links to `index.html?resetToken=...#signin` redirect
+to `account.html?mode=reset`. Guest mode remains. Creating an account from a guest session attaches the account
 to the same user row, so diagnostic, material metadata, circle
 membership and progress keep the same identity, and the guest token is
 revoked at upgrade. Signing in on another phone restores diagnostic,
@@ -214,4 +218,4 @@ sending on, set these environment variables on the Convex deployment
   `StudyPulse <hello@yourdomain>`.
 - `STUDYPULSE_APP_URL`: optional, defaults to the production site.
 
-Email verification is not live yet. The account panel says so plainly.
+Email verification is not live yet. The account page says so plainly.

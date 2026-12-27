@@ -273,12 +273,15 @@ try {
   invite.on('dialog', d => d.accept());
   invite.on('pageerror', e => errors.push(`invite: ${e.message}`));
   await invite.goto('http://localhost:3234/circle.html?join=JOIN12');
-  await invite.waitForURL(/index\.html/, { timeout: 10000 });
+  await invite.waitForURL(/account\.html\?mode=create/, { timeout: 10000 });
   const pending = await invite.evaluate(() => sessionStorage.getItem('studypulse-pending-join-v1'));
-  check('invite code kept through sign-in redirect', pending === 'JOIN12');
+  check('invite code kept through account-page redirect', pending === 'JOIN12');
   await invite.getByRole('button', { name: 'Continue as guest' }).first().click();
   await invite.waitForURL(/circle\.html/, { timeout: 10000 });
-  await invite.waitForTimeout(2000);
+  await invite.waitForFunction(() => {
+    const state = JSON.parse(localStorage.getItem('studypulse-v2') || '{}');
+    return state.joined === true && state.circleCode === 'JOIN12';
+  }, null, { timeout: 10000 });
   const inviteState = await invite.evaluate(() => JSON.parse(localStorage.getItem('studypulse-v2')));
   check('guest entry auto-joins invited circle', inviteState.joined === true && inviteState.circleCode === 'JOIN12');
   await invite.screenshot({ path: `${out}/invite-join-mobile.png` });

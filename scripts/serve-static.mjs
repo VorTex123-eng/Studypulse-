@@ -54,7 +54,7 @@ const server = createServer(async (req, res) => {
     if (pathname === '/') pathname = '/index.html';
     // Extensionless page addresses prove the file connection by redirecting
     // to the actual exported HTML file.
-    if (/^\/(today|circle|session|board|progress|diagnostic)$/.test(pathname)) {
+    if (/^\/(today|circle|session|board|progress|diagnostic|account)$/.test(pathname)) {
       res.writeHead(308, { location: `${pathname}.html${url.search}` });
       res.end();
       return;

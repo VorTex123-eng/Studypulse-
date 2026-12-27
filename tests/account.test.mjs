@@ -13,6 +13,13 @@ import {
   getAccountSession,
   setAccountSession,
 } from '../lib/backend.js';
+import {
+  accountHref,
+  accountReturnTarget,
+  cleanAccountMode,
+  parseAccountRoute,
+  safeReturnPath,
+} from '../lib/accountRoute.js';
 
 test('email normalization and validation', () => {
   assert.equal(normalizeEmail('  Ada@Example.COM '), 'ada@example.com');
@@ -63,4 +70,41 @@ test('account profile keeps identity fields and material choice', () => {
     sessionExpiresAt: 123456,
     createdAt: 42,
   });
+});
+
+test('account page modes and links preserve return destination and invite', () => {
+  assert.equal(cleanAccountMode('LOGIN'), 'login');
+  assert.equal(cleanAccountMode('drawer'), 'create');
+  assert.equal(
+    accountHref({ mode: 'login', next: '/board.html' }),
+    '/account.html?mode=login&next=%2Fboard.html',
+  );
+  assert.equal(
+    accountHref({ mode: 'create', next: '/circle.html?join=abc234', join: 'abc234' }),
+    '/account.html?mode=create&next=%2Fcircle.html%3Fjoin%3DABC234&join=ABC234',
+  );
+  assert.deepEqual(
+    parseAccountRoute('?mode=forgot&next=/progress.html&join=join12'),
+    { mode: 'forgot', next: '/progress.html', join: 'JOIN12', resetToken: '' },
+  );
+  assert.equal(parseAccountRoute('?join=join12').next, '/circle.html?join=JOIN12');
+  assert.equal(parseAccountRoute(`?resetToken=${'a'.repeat(64)}`).mode, 'reset');
+});
+
+test('account return destination cannot leave StudyPulse or loop to auth', () => {
+  assert.equal(safeReturnPath('/diagnostic.html'), '/diagnostic.html');
+  assert.equal(safeReturnPath('/circle.html?join=abc234&next=https://evil.example'), '/circle.html?join=ABC234');
+  assert.equal(safeReturnPath('https://evil.example/today.html'), '/today.html');
+  assert.equal(safeReturnPath('//evil.example/today.html'), '/today.html');
+  assert.equal(safeReturnPath('/account.html?mode=login'), '/today.html');
+  assert.equal(safeReturnPath('/index.html#signin'), '/today.html');
+  assert.equal(safeReturnPath('javascript:alert(1)'), '/today.html');
+  assert.equal(accountReturnTarget({ next: '/session.html', join: 'ABC234' }), '/circle.html?join=ABC234');
+  assert.equal(accountReturnTarget({ next: '/session.html', join: 'ABC234', joined: true }), '/session.html');
+});
+
+test('account.html has a Vercel rewrite to the account route', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const config = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.ok(config.rewrites.some(route => route.source === '/account.html' && route.destination === '/account'));
 });

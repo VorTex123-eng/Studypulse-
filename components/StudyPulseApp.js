@@ -5,7 +5,7 @@ import { freshState, progressSummary, makeRoomCode, aggregateSessionsByDay, FUZZ
 import { materialStats, extractMaterialFile } from '../lib/material.js';
 import { backendAction, backendEnabled, backendMutation, backendQuery, backendUnavailable, cleanBackendError, clearAccountSession, clearGuestIdentity, functionMissing, getAccountSession, getGuestIdentity, hasAccountSession, peekGuestIdentity, isStaleCircleError, setAccountSession, sha256Hex, subscribeBackend } from '../lib/backend.js';
 import { accountProfileFrom, normalizeEmail } from '../lib/account.js';
-import AccountPanel from './AccountPanel.js';
+import { accountHref, accountReturnTarget, parseAccountRoute, safeReturnPath } from '../lib/accountRoute.js';
 import { mergeMembers, withDisplayStatus } from '../lib/circlePresence.js';
 import NotificationIsland from './NotificationIsland.js';
 import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } from '../lib/ai.js';
@@ -23,7 +23,7 @@ const MEMBER_KEY = 'studypulse-member-id';
 const BOOTED_KEY = 'studypulse-booted';
 const ISLAND_SEEN_KEY = 'studypulse-island-seen-v1';
 const SECTION_IDS = ['today', 'circle', 'session', 'board', 'progress'];
-const PAGE_TITLES = { landing: 'StudyPulse', diagnostic: 'Diagnostic | StudyPulse', today: 'Today | StudyPulse', circle: 'Circle | StudyPulse', session: 'Session | StudyPulse', board: 'Board | StudyPulse', progress: 'Progress | StudyPulse' };
+const PAGE_TITLES = { landing: 'StudyPulse', account: 'Account | StudyPulse', diagnostic: 'Diagnostic | StudyPulse', today: 'Today | StudyPulse', circle: 'Circle | StudyPulse', session: 'Session | StudyPulse', board: 'Board | StudyPulse', progress: 'Progress | StudyPulse' };
 
 // One loader for every page load: the lime ECG line is the progress bar.
 // A faint track shows the full route, the bright line draws across it, and
@@ -82,6 +82,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [correctCount, setCorrectCount] = useState(0);
   const [accountNotice, setAccountNotice] = useState('');
   const [resetToken, setResetToken] = useState('');
+  const [accountRoute, setAccountRoute] = useState({ mode: 'create', next: '', join: '', resetToken: '' });
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [materialMsg, setMaterialMsg] = useState('');
@@ -117,8 +118,16 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const timeUpHandledRef = useRef('');
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search); const inviteCode = cleanJoinCode(params.get('join')); if (inviteCode.length === 6) { setJoinCode(inviteCode); rememberPendingJoin(inviteCode); } else { const pending = readPendingJoin(); if (pending) setJoinCode(pending); }
-    const reset = params.get('resetToken') || ''; if (/^[a-f0-9]{64}$/i.test(reset)) setResetToken(reset);
+    const params = new URLSearchParams(window.location.search);
+    const parsedAccountRoute = parseAccountRoute(params);
+    const inviteCode = cleanJoinCode(params.get('join')) || parsedAccountRoute.join;
+    if (inviteCode.length === 6) { setJoinCode(inviteCode); rememberPendingJoin(inviteCode); }
+    else { const pending = readPendingJoin(); if (pending) setJoinCode(pending); }
+    setAccountRoute({
+      ...parsedAccountRoute,
+      join: inviteCode.length === 6 ? inviteCode : readPendingJoin(),
+    });
+    if (parsedAccountRoute.resetToken) setResetToken(parsedAccountRoute.resetToken);
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
@@ -229,7 +238,6 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
   const routeFor = (id) => `/${id}.html`;
-  const landingFor = (hash = '') => `/index.html${hash}`;
   function persistState(nextState = s) {
     try { localStorage.setItem(KEY, JSON.stringify(nextState)); } catch {}
   }
@@ -251,21 +259,34 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       replacePage(routeFor(hash));
       return;
     }
+    const invite = cleanJoinCode(new URLSearchParams(window.location.search).get('join')) || readPendingJoin();
+    if (invite.length === 6) rememberPendingJoin(invite);
+    if (resetToken && section !== 'account') {
+      // Old reset emails pointed at index.html#signin. Send them to the
+      // dedicated account page without losing invite or return path.
+      replacePage(accountHref({ mode: 'reset', resetToken, next: accountRoute.next, join: invite }));
+      return;
+    }
+    if (section === 'landing' && hash === 'signin' && !s.profile) {
+      replacePage(accountHref({ mode: 'login', join: invite }));
+      return;
+    }
     if (section === 'landing' && s.profile) {
       replacePage(routeFor('today'));
     } else if (section === 'diagnostic') {
-      if (!s.profile) replacePage(landingFor('#signin'));
+      if (!s.profile) replacePage(accountHref({ mode: 'login', next: '/diagnostic.html', join: invite }));
     } else if (SECTION_IDS.includes(section)) {
       if (!s.profile) {
-        // Invite links must survive sign-in: keep the code, land on
-        // sign-in, and join right after guest/account entry.
-        const invite = cleanJoinCode(new URLSearchParams(window.location.search).get('join')) || readPendingJoin();
-        if (invite.length === 6) rememberPendingJoin(invite);
-        replacePage(landingFor('#signin'));
+        // Invite links must survive account entry: keep the code, land
+        // on account.html, and join right after guest/account entry.
+        const next = section === 'circle' && invite.length === 6
+          ? `/circle.html?join=${invite}`
+          : routeFor(section);
+        replacePage(accountHref({ mode: invite.length === 6 ? 'create' : 'login', next, join: invite }));
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, section, s.profile]);
+  }, [loaded, section, s.profile, resetToken, accountRoute.next]);
   // Session runtime survives moving between dedicated route files.
   useEffect(() => {
     if (!loaded || !runtimeLoaded) return;
@@ -811,13 +832,21 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     clearGuestIdentity();
     setS(nextState);
     persistState(nextState);
+    const target = accountReturnTarget({
+      next: accountRoute.next,
+      join: readPendingJoin() || accountRoute.join,
+      joined: nextState.joined,
+    });
     if (navigate) {
-      const pendingJoin = readPendingJoin();
-      const target = pendingJoin && !nextState.joined ? `/circle.html?join=${pendingJoin}` : '/today.html';
       intentionalNavRef.current = target;
       window.location.assign(target);
+      return `${message}${note}`;
     }
-    return `${message}${note}`;
+    return {
+      message: `${message}${note}`,
+      redirectTo: target,
+      redirectLabel: target.startsWith('/circle.html') ? 'Continue to your circle' : 'Continue to StudyPulse',
+    };
   }
 
   async function handleSignUp({ name, email, password, materialSync }) {
@@ -839,7 +868,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       const message = kept.length
         ? `Account created. Kept your ${kept.join(', ')}.`
         : 'Account created. Welcome to StudyPulse.';
-      return applyAccountResult(result, { baseState: s, navigate: section === 'landing', message });
+      return applyAccountResult(result, { baseState: s, navigate: false, message });
     } catch (error) {
       throw accountError(error, 'Account could not be created just now. Try again.');
     }
@@ -894,11 +923,12 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     try {
       const result = await backendAction('accounts:resetPassword', { token, password });
       setResetToken('');
+      setAccountRoute(prev => ({ ...prev, mode: 'settings', resetToken: '' }));
       return applyAccountResult(result, {
         baseState: hasLocalStudyData() && s.lastProfileEmail && s.lastProfileEmail !== normalizeEmail(result.user?.email)
           ? freshState()
           : s,
-        navigate: true,
+        navigate: false,
         message: 'Password reset. You are signed in.',
       });
     } catch (error) {
@@ -963,8 +993,11 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       : { ...freshState(), profile, lastProfileName: 'Guest student', lastProfileEmail: '' };
     setS(nextState);
     persistState(nextState);
-    const pendingJoin = readPendingJoin();
-    intentionalNavRef.current = pendingJoin && !nextState.joined ? `/circle.html?join=${pendingJoin}` : '/today.html';
+    intentionalNavRef.current = accountReturnTarget({
+      next: accountRoute.next,
+      join: readPendingJoin() || accountRoute.join,
+      joined: nextState.joined,
+    });
     window.location.assign(intentionalNavRef.current);
   }
   async function signOut() {
@@ -982,6 +1015,18 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     persistState(nextState);
     setMembers([]); setMessages([]); setServerResources([]); setCircleData(null); setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current='solo'; setCircleFinished(false); finishedRef.current = false; setCircleCompletion(null); setCircleTimeUpPrompt(false);
     try { localStorage.removeItem(RUNTIME_KEY); } catch {}
+    if (section === 'account') {
+      setAccountNotice('Signed out. Sign in again when you are ready.');
+      setAccountRoute(prev => ({ ...prev, mode: 'login', resetToken: '' }));
+      try {
+        window.history.replaceState(null, '', accountHref({
+          mode: 'login',
+          next: accountRoute.next,
+          join: readPendingJoin() || accountRoute.join,
+        }));
+      } catch {}
+      return;
+    }
     intentionalNavRef.current = '/index.html';
     window.location.assign('/index.html');
   }
@@ -1635,13 +1680,35 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setNavOpen(false);
     event?.preventDefault();
     if (!s.profile) {
-      intentionalNavRef.current = '/index.html#signin';
-      window.location.assign('/index.html#signin');
+      intentionalNavRef.current = accountHref({ mode: 'login', next: routeFor(id), join: readPendingJoin() });
+      window.location.assign(intentionalNavRef.current);
       return;
     }
     goTab(id);
   }
   const NAV = [['today', 'Today', '◐'], ['circle', 'Circle', '◎'], ['session', 'Session', '▶'], ['board', 'Board', '▦'], ['progress', 'Progress', '↗']];
+  function currentReturnPath() {
+    if (section === 'account') return safeReturnPath(accountRoute.next, '/today.html');
+    if (section === 'diagnostic') return '/diagnostic.html';
+    if (SECTION_IDS.includes(section)) return routeFor(section);
+    return '/today.html';
+  }
+  function handleAccountModeChange(mode) {
+    setAccountNotice('');
+    if (mode !== 'reset') setResetToken('');
+    setAccountRoute(prev => {
+      const nextRoute = { ...prev, mode, resetToken: mode === 'reset' ? prev.resetToken : '' };
+      try {
+        window.history.replaceState(null, '', accountHref({
+          mode,
+          next: nextRoute.next,
+          join: readPendingJoin() || nextRoute.join,
+          resetToken: nextRoute.resetToken,
+        }));
+      } catch {}
+      return nextRoute;
+    });
+  }
   function renderChrome(primary, opts = {}) {
     const showNav = opts.showNav !== false;
     return <>
@@ -1669,7 +1736,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           <span /><span /><span />
         </button>
         <div className="logo">Study<i>Pulse</i></div>
-        <div className="top-context">{s.profile ? <><b>{SECTION_IDS.includes(section) ? section[0].toUpperCase() + section.slice(1) : (s.course || 'StudyPulse')}</b><span>{s.course || 'StudyPulse'}{topic ? ` · ${topic}` : ''}</span></> : <><b>Welcome</b><span>Your study circle</span></>}</div>
+        <div className="top-context">{s.profile ? <><b>{section === 'account' ? 'Account' : SECTION_IDS.includes(section) ? section[0].toUpperCase() + section.slice(1) : (s.course || 'StudyPulse')}</b><span>{s.course || 'StudyPulse'}{topic ? ` · ${topic}` : ''}</span></> : <><b>Welcome</b><span>Your study circle</span></>}</div>
         {s.profile && <div className="top-avatar" aria-label={`${s.profile.name}${s.profile.guest ? ', guest' : ''}`}>{s.profile.name[0]}</div>}
       </div></header>
       <button className={`drawer-overlay ${navOpen ? 'open' : ''}`} aria-label="Close navigation menu" tabIndex={navOpen ? 0 : -1} onClick={closeNav} />
@@ -1685,24 +1752,36 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
             {s.circleCode && <span>Circle {s.circleCode}</span>}</div>
           </div>
         ) : <p className="drawer-note">Sign in to start.</p>}
-        {s.profile && (
-          <div className="drawer-account">
-            <div className="drawer-label">{s.profile.account ? 'Account' : 'Keep your work'}</div>
-            <AccountPanel
-              variant="drawer"
-              profile={s.profile}
-              hasLocalData={hasLocalStudyData()}
-              materialWords={matStats.words}
-              onSignUp={handleSignUp}
-              onLogIn={handleLogIn}
-              onForgot={handleForgot}
-              onReset={handleReset}
-              onToggleMaterialSync={handleToggleMaterialSync}
-              onChangePassword={handleChangePassword}
-              onSignOut={signOut}
-            />
+        <div className="drawer-account">
+          <div className="drawer-label">{s.profile?.account ? 'Account' : 'Keep your work'}</div>
+          <div className="drawer-account-status">
+            <b>{s.profile?.account ? 'Account active' : s.profile ? 'Guest student' : 'No account yet'}</b>
+            <span>
+              {s.profile?.account
+                ? s.profile.email
+                : s.profile
+                  ? 'Your work is on this device. Create an account on the account page to keep it on another phone.'
+                  : 'Create an account or sign in on the account page.'}
+            </span>
           </div>
-        )}
+          {s.profile?.account ? (
+            <a
+              className="drawer-account-btn"
+              href={accountHref({ mode: 'settings', next: currentReturnPath(), join: readPendingJoin() })}
+              onClick={() => { persistState(); setNavOpen(false); }}
+            >
+              Account settings <span aria-hidden="true">→</span>
+            </a>
+          ) : (
+            <a
+              className="drawer-account-btn"
+              href={accountHref({ mode: 'create', next: currentReturnPath(), join: readPendingJoin() || accountRoute.join })}
+              onClick={() => { persistState(); setNavOpen(false); }}
+            >
+              Sign up / Sign in <span aria-hidden="true">→</span>
+            </a>
+          )}
+        </div>
         <div className="drawer-actions">
           <div className="drawer-label">Actions</div>
           {s.profile && (
@@ -1712,7 +1791,6 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
             </a>
           )}
           {s.profile && <button onClick={() => { setNavOpen(false); exportBackup(); }}>Export backup</button>}
-          {s.profile && !s.profile.account && <button onClick={signOut}>Sign out</button>}
           <button className="danger" onClick={resetAll}>Reset profile &amp; all data</button>
         </div>
         <p className="drawer-foot">Study with people. Finish more.</p>
@@ -1817,13 +1895,15 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty,
     question, picked, answer, nextQuestion, retryPractice, answered, correctCount, sessionActive,
     stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,
-    dailyProgress, chartData, chartPts, chartX, signInGuest, scrollToId,
+    dailyProgress, chartData, chartPts, chartX, signInGuest, scrollToId, accountRoute, hasLocalStudyData: hasLocalStudyData(),
     accountPanelProps: {
       profile: s.profile,
       hasLocalData: hasLocalStudyData(),
       materialWords: matStats.words,
+      initialMode: accountRoute.mode,
       resetToken,
       notice: accountNotice,
+      onModeChange: handleAccountModeChange,
       onSignUp: handleSignUp,
       onLogIn: handleLogIn,
       onForgot: handleForgot,
@@ -1836,6 +1916,16 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
 
   // ---------- Landing / sign in (components/sections/LandingPage.js) ----------
   if (section === 'landing') {
+    return (
+      <>
+        {renderChrome(null, { showNav: false })}
+        <Page {...ctx} />
+      </>
+    );
+  }
+
+  // ---------- Account (components/sections/AccountPage.js) ----------
+  if (section === 'account') {
     return (
       <>
         {renderChrome(null, { showNav: false })}
