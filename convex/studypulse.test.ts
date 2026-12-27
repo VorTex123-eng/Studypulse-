@@ -474,4 +474,58 @@ describe("StudyPulse Convex Phase 1", () => {
       correct: 5, answered: 2, energy: 3, stress: 3, fuzzy: "", reflection: "", completedAt: Date.now(),
     })).rejects.toThrow(/cannot exceed/);
   });
+
+  test("diagnostic report persists and settings save keeps shared copy", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    const questions = Array.from({ length: 10 }, (_, i) => ({
+      q: `Question ${i + 1} about periodicity?`,
+      options: ["A", "B", "C", "D"],
+      answer: i % 4,
+      why: "From the material.",
+      focus: i < 3 ? "Atomic radius" : "Shielding",
+    }));
+    const saved = await t.mutation(api.study.saveDiagnostic, {
+      ...ada,
+      course: "CHM101", topic: "Periodicity", customTopic: "", style: "worked-example",
+      confidence: 3, energy: 3, sleep: 7, stress: 2, timeAvailable: 30, calendar: "",
+      answers: Object.fromEntries(questions.map((q, i) => [String(i), q.answer])),
+      scoreBefore: 70,
+      aiQuestions: questions,
+      diagReport: {
+        total: 10, correct: 7, score: 70,
+        weakTopics: ["Atomic radius"], strongTopics: ["Shielding"],
+        recommendation: "standard", advice: "Standard session.",
+      },
+      diagSubmittedAt: Date.now(),
+      intensityChoice: "deep",
+      material: {
+        name: "notes.txt", source: "paste", wordCount: 120, charCount: 800,
+        contentHash: sha256Hex("periodicity report notes"),
+      },
+    });
+    expect(saved.savedAt).toBeGreaterThan(0);
+    const state = await t.query(api.study.getMyState, ada);
+    expect(state.diagnostic.aiQuestions).toHaveLength(10);
+    expect(state.diagnostic.diagReport.weakTopics).toEqual(["Atomic radius"]);
+    expect(state.diagnostic.intensityChoice).toBe("deep");
+    expect(state.diagnostic.savedAt).toBe(saved.savedAt);
+
+    // Settings save without material text keeps the shared copy, even
+    // when shareMaterial is true. Only explicit text replaces it.
+    await t.mutation(api.circles.createCircle, { ...ada, code: "KEEP12", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "KEEP12" });
+    const oldMaterial = "Atomic radius decreases across a period because effective nuclear charge rises. ".repeat(3);
+    await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "KEEP12", shareMaterial: true, sharedMaterialText: oldMaterial, sharedMaterialName: "Old notes" });
+    await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "KEEP12", name: "Renamed circle", shareMaterial: true });
+    let circle = await t.query(api.circles.getCircle, { ...tunde, code: "KEEP12" });
+    expect(circle.circle.name).toBe("Renamed circle");
+    expect(circle.circle.sharedMaterialText).toBe(oldMaterial.trim());
+    const newMaterial = "Ionisation energy rises across a period as nuclear charge increases. ".repeat(3);
+    await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "KEEP12", shareMaterial: true, sharedMaterialText: newMaterial, sharedMaterialName: "New notes" });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "KEEP12" });
+    expect(circle.circle.sharedMaterialText).toContain("Ionisation energy");
+    expect(circle.circle.sharedMaterialName).toBe("New notes");
+  });
 });

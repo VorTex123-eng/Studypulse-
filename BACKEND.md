@@ -128,7 +128,7 @@ Consent and privacy:
   Gemini. Reflection and board summaries send only that reflection or
   those board titles.
 - The server rejects requests without consent, oversized material and
-  unknown tasks, rate limits per IP (best effort, 20 per 10 minutes per
+  unknown tasks, rate limits per IP (best effort, 60 per 10 minutes per
   instance) and times out each model attempt after 15 seconds. The client
 waits up to 40 seconds for the model chain.
 

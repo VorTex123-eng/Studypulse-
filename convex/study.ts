@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { guestAuthArgs, publicUser, requireMembership, requireUser } from "./lib/auth";
 import { boundedInt, boundedNumber, cleanCode, cleanLongText, cleanText } from "./lib/validation";
-import { planValidator } from "./schema";
+import { diagnosticQuestionValidator, diagnosticReportValidator, planValidator } from "./schema";
 import { addActivity, notifyCircleMembers } from "./circles";
 
 export const saveDiagnostic = mutation({
@@ -21,12 +21,17 @@ export const saveDiagnostic = mutation({
     answers: v.record(v.string(), v.number()),
     scoreBefore: v.optional(v.number()),
     plan: v.optional(planValidator),
+    aiQuestions: v.optional(v.array(diagnosticQuestionValidator)),
+    diagReport: v.optional(diagnosticReportValidator),
+    diagSubmittedAt: v.optional(v.number()),
+    intensityChoice: v.optional(v.string()),
     material: v.object({
       name: v.string(),
       source: v.union(v.literal("paste"), v.literal("upload"), v.literal("none")),
       wordCount: v.number(),
       charCount: v.number(),
       contentHash: v.string(),
+      text: v.optional(v.string()),
     }),
   },
   handler: async (ctx: any, args: any) => {
@@ -66,6 +71,29 @@ export const saveDiagnostic = mutation({
       answers,
       ...(args.scoreBefore !== undefined ? { scoreBefore: boundedInt(args.scoreBefore, 0, 100, "Score") } : {}),
       ...(plan ? { plan } : {}),
+      ...(args.aiQuestions?.length === 10 ? {
+        aiQuestions: args.aiQuestions.map((q: any) => ({
+          q: cleanLongText(q.q, 600, "Diagnostic question"),
+          options: q.options.slice(0, 6).map((o: string) => cleanLongText(o, 300, "Diagnostic option")),
+          answer: boundedInt(q.answer, 0, 5, "Diagnostic answer index"),
+          ...(q.why ? { why: cleanLongText(q.why, 600, "Diagnostic explanation") } : {}),
+          ...(q.focus ? { focus: cleanText(q.focus, 120, "Diagnostic focus") } : {}),
+          ...(q.topic ? { topic: cleanText(q.topic, 120, "Diagnostic question topic") } : {}),
+        })),
+      } : {}),
+      ...(args.diagReport ? {
+        diagReport: {
+          total: boundedInt(args.diagReport.total, 0, 50, "Report total"),
+          correct: boundedInt(args.diagReport.correct, 0, 50, "Report correct"),
+          score: boundedInt(args.diagReport.score, 0, 100, "Report score"),
+          weakTopics: args.diagReport.weakTopics.slice(0, 10).map((t: string) => cleanText(t, 120, "Weak topic")),
+          strongTopics: args.diagReport.strongTopics.slice(0, 10).map((t: string) => cleanText(t, 120, "Strong topic")),
+          recommendation: cleanText(args.diagReport.recommendation, 40, "Recommendation"),
+          advice: cleanLongText(args.diagReport.advice, 400, "Report advice"),
+        },
+      } : {}),
+      ...(args.diagSubmittedAt !== undefined ? { diagSubmittedAt: boundedNumber(args.diagSubmittedAt, 0, now + 300_000, "Diagnostic submitted time") } : {}),
+      ...(args.intensityChoice !== undefined ? { intensityChoice: cleanText(args.intensityChoice, 40, "Intensity choice") } : {}),
       savedAt: now,
       updatedAt: now,
     };

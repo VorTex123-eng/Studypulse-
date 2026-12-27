@@ -1,15 +1,16 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildPlan, nextDifficulty } from '../lib/plan.js';
-import { freshState, progressSummary, makeRoomCode, aggregateSessionsByDay } from '../lib/state.js';
+import { freshState, progressSummary, makeRoomCode, aggregateSessionsByDay, FUZZY_LIMIT, REFLECTION_LIMIT, clampReflection } from '../lib/state.js';
 import { materialStats, extractMaterialFile } from '../lib/material.js';
-import { backendAction, backendEnabled, backendMutation, backendQuery, backendUnavailable, cleanBackendError, clearAccountSession, functionMissing, getAccountSession, getGuestIdentity, hasAccountSession, isStaleCircleError, setAccountSession, sha256Hex, subscribeBackend } from '../lib/backend.js';
+import { backendAction, backendEnabled, backendMutation, backendQuery, backendUnavailable, cleanBackendError, clearAccountSession, clearGuestIdentity, functionMissing, getAccountSession, getGuestIdentity, hasAccountSession, peekGuestIdentity, isStaleCircleError, setAccountSession, sha256Hex, subscribeBackend } from '../lib/backend.js';
 import { accountProfileFrom, normalizeEmail } from '../lib/account.js';
 import AccountPanel from './AccountPanel.js';
 import { mergeMembers, withDisplayStatus } from '../lib/circlePresence.js';
 import NotificationIsland from './NotificationIsland.js';
 import { aiReady, aiBlockedReason, requestAi, localReflection, localPitfalls } from '../lib/ai.js';
-import { buildDiagnosticReport, diagnosticSignature } from '../lib/diagnostic.js';
+import { buildDiagnosticReport, diagnosticSignature, isSameDiagnostic } from '../lib/diagnostic.js';
+import { cleanJoinCode, clearPendingJoin, clearPendingSync, enqueuePendingSync, readPendingJoin, readPendingSync, rememberPendingJoin, removePendingSync } from '../lib/pendingSync.js';
 import { sessionFocus } from '../lib/focus.js';
 import { circleMaterialStatus } from '../lib/circleMaterial.js';
 import { appendSessionOnce, circleCompletionSummary, needsEarlyFinishConfirm, shouldPromptAtTimeUp } from '../lib/circleFinish.js';
@@ -20,6 +21,7 @@ const OLD_KEY = 'studypulse-v1';
 const RUNTIME_KEY = 'studypulse-session-runtime';
 const MEMBER_KEY = 'studypulse-member-id';
 const BOOTED_KEY = 'studypulse-booted';
+const ISLAND_SEEN_KEY = 'studypulse-island-seen-v1';
 const SECTION_IDS = ['today', 'circle', 'session', 'board', 'progress'];
 const PAGE_TITLES = { landing: 'StudyPulse', diagnostic: 'Diagnostic | StudyPulse', today: 'Today | StudyPulse', circle: 'Circle | StudyPulse', session: 'Session | StudyPulse', board: 'Board | StudyPulse', progress: 'Progress | StudyPulse' };
 
@@ -115,7 +117,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const timeUpHandledRef = useRef('');
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search); const inviteCode = (params.get('join') || '').toUpperCase().replace(/[^A-Z0-9]/g,''); if (inviteCode) setJoinCode(inviteCode);
+    const params = new URLSearchParams(window.location.search); const inviteCode = cleanJoinCode(params.get('join')); if (inviteCode.length === 6) { setJoinCode(inviteCode); rememberPendingJoin(inviteCode); } else { const pending = readPendingJoin(); if (pending) setJoinCode(pending); }
     const reset = params.get('resetToken') || ''; if (/^[a-f0-9]{64}$/i.test(reset)) setResetToken(reset);
     try {
       const raw = localStorage.getItem(KEY);
@@ -252,9 +254,15 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (section === 'landing' && s.profile) {
       replacePage(routeFor('today'));
     } else if (section === 'diagnostic') {
-      if (!s.profile) replacePage(landingFor());
+      if (!s.profile) replacePage(landingFor('#signin'));
     } else if (SECTION_IDS.includes(section)) {
-      if (!s.profile) replacePage(landingFor());
+      if (!s.profile) {
+        // Invite links must survive sign-in: keep the code, land on
+        // sign-in, and join right after guest/account entry.
+        const invite = cleanJoinCode(new URLSearchParams(window.location.search).get('join')) || readPendingJoin();
+        if (invite.length === 6) rememberPendingJoin(invite);
+        replacePage(landingFor('#signin'));
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, section, s.profile]);
@@ -338,11 +346,15 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const circleCountdown = circleSessionState === 'countdown'
     ? Math.max(0, Math.ceil((circleSession.startTogetherAt - nowTick) / 1000)) : 0;
   const circlePersonal = {
-    minutes: s.plan?.minutes || s.timeAvailable || 25,
     energy: s.energy || 3,
     intensity: s.plan?.intensity || 'steady',
     materialChoice: 'mine', materialText: '', materialName: '', materialSource: '',
     ...(s.circlePersonal || {}),
+    // Your time follows your plan until you choose a circle time
+    // yourself. It must not sit at a preset 25 minutes.
+    minutes: (s.circlePersonal?.minutesChosen && s.circlePersonal?.minutes)
+      ? s.circlePersonal.minutes
+      : (s.plan?.minutes || s.timeAvailable || 25),
   };
   const sharedMaterialText = circleData?.circle?.sharedMaterialText || '';
   const circleMaterial = circleMaterialStatus({
@@ -434,6 +446,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         body: JSON.stringify({ code, action, memberId: memberId.current, name: s.profile?.name || 'Student', topic, progress: circleFinished ? 100 : (sessionMode === 'circle' ? myProgress : 0), status: timer ? 'studying' : 'ready', checkin: s.checkin, ...extra }),
       });
       const d = await r.json();
+      if (!r.ok || d.error) { setCircleMsg('Circle could not sync just now. Your page still works. Try again in a moment.'); return null; }
       if (d.members && !convexSeenRef.current) { setMembers(mergeMembers([], d.members)); setMessages(d.messages || []); setServerResources(d.resources || []); }
       return d;
     } catch { setCircleMsg('Circle could not sync just now. Your page still works. Try again in a moment.'); return null; }
@@ -522,7 +535,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           setS(prev => {
             const current = prev.circlePersonal || {};
             if (current.minutes === setup.minutes && current.energy === setup.energy && current.intensity === setup.intensity && current.materialChoice === setup.materialChoice) return prev;
-            return { ...prev, circlePersonal: { ...current, minutes: setup.minutes ?? current.minutes, energy: setup.energy ?? current.energy, intensity: setup.intensity ?? current.intensity, materialChoice: setup.materialChoice ?? current.materialChoice } };
+            return { ...prev, circlePersonal: { ...current, minutes: setup.minutes ?? current.minutes, minutesChosen: setup.minutes ? true : current.minutesChosen, energy: setup.energy ?? current.energy, intensity: setup.intensity ?? current.intensity, materialChoice: setup.materialChoice ?? current.materialChoice } };
           });
         }
         convexSeenRef.current = true;
@@ -629,7 +642,19 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     for (const session of server.sessions || []) if (!byId.has(session.id)) byId.set(session.id, session);
     const sessionsList = [...byId.values()].sort((a, b) => a.at - b.at);
     const diagnostic = server.diagnostic;
-    const useDiagnostic = diagnostic && (!prev.diagnosticSavedAt || diagnostic.savedAt > prev.diagnosticSavedAt);
+    const sameDiagnostic = isSameDiagnostic(prev, diagnostic);
+    const useDiagnostic = diagnostic && (!prev.diagnosticSavedAt || diagnostic.savedAt > prev.diagnosticSavedAt || sameDiagnostic);
+    // Same diagnostic: the server copy is the one just saved, so keep
+    // the local questions/report. A genuinely newer diagnostic from
+    // another phone brings its stored report with it.
+    const serverQuestions = Array.isArray(diagnostic?.aiQuestions) && diagnostic.aiQuestions.length === 10
+      ? diagnostic.aiQuestions : null;
+    const keepLocalReport = sameDiagnostic && prev.aiDiagnostic?.length === 10;
+    const reportPatch = keepLocalReport
+      ? { aiDiagnostic: prev.aiDiagnostic, aiDiagnosticMode: prev.aiDiagnosticMode, diagSubmittedAt: prev.diagSubmittedAt, diagReport: prev.diagReport, intensityChoice: prev.intensityChoice || diagnostic.intensityChoice || '' }
+      : serverQuestions
+        ? { aiDiagnostic: serverQuestions, aiDiagnosticMode: '10 AI questions from your material', diagSubmittedAt: diagnostic.diagSubmittedAt || null, diagReport: diagnostic.diagReport || null, intensityChoice: diagnostic.intensityChoice || '' }
+        : { aiDiagnostic: null, aiDiagnosticMode: '', diagSubmittedAt: null, diagReport: null, intensityChoice: diagnostic?.intensityChoice || '' };
     const syncedMaterial = (server.materials || []).find(material => material.text);
     const useMaterial = syncedMaterial && (!prev.materialText || (useDiagnostic && syncedMaterial.updatedAt >= (prev.diagnosticSavedAt || 0)));
     const serverCircles = server.circles || [];
@@ -652,7 +677,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         calendar: diagnostic.calendar, diagAnswers: diagnostic.answers || {},
         scoreBefore: diagnostic.scoreBefore ?? prev.scoreBefore,
         plan: diagnostic.plan || prev.plan, diagnosticSavedAt: diagnostic.savedAt,
-        aiDiagnostic: null, aiDiagnosticMode: '', diagSubmittedAt: null, diagReport: null, intensityChoice: '',
+        ...reportPatch,
         onboarded: prev.onboarded || Boolean(diagnostic.course && (diagnostic.topic || diagnostic.customTopic)),
       } : {}),
       ...(useMaterial ? {
@@ -669,13 +694,75 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         topic: prev.topic || restoreCircle.topic || '',
         circlePersonal: {
           ...prev.circlePersonal,
-          ...(restoreCircle.personal?.minutes ? { minutes: restoreCircle.personal.minutes } : {}),
+          ...(restoreCircle.personal?.minutes ? { minutes: restoreCircle.personal.minutes, minutesChosen: true } : {}),
           ...(restoreCircle.personal?.energy ? { energy: restoreCircle.personal.energy } : {}),
           ...(restoreCircle.personal?.intensity ? { intensity: restoreCircle.personal.intensity } : {}),
           ...(restoreCircle.personal?.materialChoice ? { materialChoice: restoreCircle.personal.materialChoice } : {}),
         },
       } : {}),
     };
+  }
+
+  // Retry queued sync items (diagnostic, session, board mark) on load
+  // and when the browser comes back online. Items leave the queue only
+  // after Convex accepts them.
+  const pendingSyncRunningRef = useRef(false);
+  async function flushPendingSync() {
+    if (pendingSyncRunningRef.current || !backendEnabled() || !stateRef.current.profile) return;
+    const items = readPendingSync();
+    if (!items.length) return;
+    pendingSyncRunningRef.current = true;
+    try {
+      await ensureBackendIdentity(stateRef.current.profile);
+      for (const item of items) {
+        try {
+          await backendMutation(item.path, item.args);
+          removePendingSync(item.id);
+          if (item.id === 'diagnostic') setDiagnosticSaveMsg('Diagnostic synced. Your saved plan and report are on the server now.');
+          if (item.id.startsWith('session:')) setCircleMsg('Your finished session synced to Progress.');
+        } catch { /* stays queued for the next load/online retry */ }
+      }
+    } catch { /* identity unreachable; queue stays */ }
+    pendingSyncRunningRef.current = false;
+  }
+  useEffect(() => {
+    if (!loaded || !s.profile) return undefined;
+    flushPendingSync();
+    const onOnline = () => flushPendingSync();
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, s.profile]);
+
+  // Invite link landed us on Circle after sign-in: join with the kept
+  // code instead of making the student retype it.
+  const pendingJoinTriedRef = useRef('');
+  useEffect(() => {
+    if (!loaded || section !== 'circle' || !s.profile || s.joined) return;
+    const pending = readPendingJoin();
+    if (!pending || pendingJoinTriedRef.current === pending) return;
+    pendingJoinTriedRef.current = pending;
+    setJoinCode(pending);
+    joinCircle(pending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, section, s.profile, s.joined]);
+
+  // Shared-phone hygiene: when the person on this device changes, the
+  // previous student's guest identity, island-seen list, member id,
+  // runtime and queued sync must not carry over.
+  function clearDeviceIdentityKeys() {
+    clearGuestIdentity();
+    clearPendingSync();
+    seenNotificationsRef.current = new Set();
+    try {
+      localStorage.removeItem(ISLAND_SEEN_KEY);
+      localStorage.removeItem(RUNTIME_KEY);
+      sessionStorage.removeItem(MEMBER_KEY);
+    } catch {}
+    memberId.current = 'm-' + Math.random().toString(36).slice(2, 9);
+    try { sessionStorage.setItem(MEMBER_KEY, memberId.current); } catch {}
+    backendSyncedRef.current = '';
+    convexSeenRef.current = false;
   }
 
   function accountError(error, fallback) {
@@ -719,11 +806,16 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       note = ' Account is active on this device. Server sync will retry when the backend is reachable.';
     }
     backendSyncedRef.current = '';
+    // The account session is the identity now. Drop the guest identity
+    // so a later guest on this phone is a new student, not this row.
+    clearGuestIdentity();
     setS(nextState);
     persistState(nextState);
     if (navigate) {
-      intentionalNavRef.current = '/today.html';
-      window.location.assign('/today.html');
+      const pendingJoin = readPendingJoin();
+      const target = pendingJoin && !nextState.joined ? `/circle.html?join=${pendingJoin}` : '/today.html';
+      intentionalNavRef.current = target;
+      window.location.assign(target);
     }
     return `${message}${note}`;
   }
@@ -767,11 +859,13 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         throw new Error('Sign-in cancelled. Local data was kept.');
       }
       baseState = freshState();
+      clearDeviceIdentityKeys();
     } else if (hasLocalStudyData() && !s.lastProfileEmail && s.lastProfileName && s.lastProfileName !== 'Guest student') {
       if (!window.confirm(`This device has StudyPulse data for ${s.lastProfileName}. Signing in will load the account copy instead. Continue?`)) {
         throw new Error('Sign-in cancelled. Local data was kept.');
       }
       baseState = freshState();
+      clearDeviceIdentityKeys();
     }
     try {
       const result = await backendAction('accounts:logIn', { email: normalized, password });
@@ -855,14 +949,22 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
 
   function signInGuest() {
     const profile = { name: 'Guest student', email: '', guest: true, account: false, createdAt: Date.now() };
-    if (s.lastProfileName && s.lastProfileName !== 'Guest student' && !window.confirm(`This device has StudyPulse data for ${s.lastProfileName}. Continuing as guest will clear that local data. Continue?`)) return;
-    const returning = !(s.lastProfileName && s.lastProfileName !== 'Guest student');
+    const namedData = s.lastProfileName && s.lastProfileName !== 'Guest student';
+    if (namedData && !window.confirm(`This device has StudyPulse data for ${s.lastProfileName}. Continuing as guest will clear that local data. Continue?`)) return;
+    // A previous guest's work on a shared phone must not silently
+    // become the next student's. Ask: same student returning, or new?
+    let returning = !namedData;
+    if (returning && hasLocalStudyData()) {
+      returning = window.confirm('This device has guest StudyPulse data from before. Tap OK if you are the same student continuing. Tap Cancel to start fresh as a new student and clear that guest data.');
+    }
+    if (!returning) clearDeviceIdentityKeys();
     const nextState = returning
       ? { ...s, profile, lastProfileName: 'Guest student', lastProfileEmail: '' }
       : { ...freshState(), profile, lastProfileName: 'Guest student', lastProfileEmail: '' };
     setS(nextState);
     persistState(nextState);
-    intentionalNavRef.current = '/today.html';
+    const pendingJoin = readPendingJoin();
+    intentionalNavRef.current = pendingJoin && !nextState.joined ? `/circle.html?join=${pendingJoin}` : '/today.html';
     window.location.assign(intentionalNavRef.current);
   }
   async function signOut() {
@@ -870,6 +972,10 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     if (hasAccountSession()) {
       try { await backendMutation('accounts:logout', {}); } catch {}
       clearAccountSession();
+      // The guest identity must not point at the account row. A pure
+      // guest keeps theirs until the returning-or-new choice at the
+      // next guest entry, so their circle membership survives.
+      clearGuestIdentity();
     }
     const nextState = { ...s, profile: null, joined: false };
     setS(nextState);
@@ -879,12 +985,21 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     intentionalNavRef.current = '/index.html';
     window.location.assign('/index.html');
   }
-  function resetAll() {
+  async function resetAll() {
+    const account = Boolean(s.profile?.account);
+    if (!window.confirm(account
+      ? 'Reset this device? Your local StudyPulse data will be cleared and this device will be signed out. Your account and its saved server data stay. This cannot be undone on this device.'
+      : 'Reset profile and all data on this device? Guest diagnostic, material, circle and progress stored here will be cleared. This cannot be undone.')) return;
     setNavOpen(false);
+    if (hasAccountSession()) {
+      // Revoke the session server side too, not only on this device.
+      try { await backendMutation('accounts:logout', {}); } catch {}
+    }
     clearAccountSession();
+    clearDeviceIdentityKeys();
+    clearPendingJoin();
     try {
       localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY);
-      localStorage.removeItem('studypulse-guest-identity-v1');
     } catch {}
     setS(freshState());
     setMembers([]); setMessages([]); setServerResources([]); setCircleData(null); setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current='solo'; setCircleFinished(false); finishedRef.current = false; setCircleCompletion(null); setCircleTimeUpPrompt(false);
@@ -957,25 +1072,45 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const summary = `Course: ${s.course.trim() || 'not added yet'}. Topic: ${topic || 'not added yet'}. Material: ${words} word${words === 1 ? '' : 's'}.`;
     let savedWhere = 'on this device';
     if (backendEnabled() && s.profile) {
+      const diagnosticArgs = {
+        course: s.course, topic, customTopic: '', style: s.style,
+        confidence: s.confidence, energy: s.energy, sleep: s.sleep, stress: s.stress,
+        timeAvailable: s.timeAvailable, calendar: s.calendar,
+        answers: Object.fromEntries(Object.entries(s.diagAnswers).map(([k, value]) => [String(k), Number(value)])),
+        ...(nextState.scoreBefore != null ? { scoreBefore: nextState.scoreBefore } : {}),
+        ...(plan ? { plan } : {}),
+        // Persist the report itself so a second phone, and this phone
+        // after merging server state, keep questions, score and weak
+        // topics instead of wiping them.
+        ...(s.aiDiagnostic?.length === 10 ? { aiQuestions: s.aiDiagnostic } : {}),
+        ...(s.diagReport ? { diagReport: s.diagReport } : {}),
+        ...(s.diagSubmittedAt ? { diagSubmittedAt: s.diagSubmittedAt } : {}),
+        ...(s.intensityChoice ? { intensityChoice: s.intensityChoice } : {}),
+        material: {
+          name: s.materialName || '', source: s.materialText ? (s.materialSource === 'upload' ? 'upload' : 'paste') : 'none',
+          wordCount: words, charCount: s.materialText.length, contentHash: await sha256Hex(s.materialText),
+          ...(s.profile.account && s.profile.materialSync && s.materialText
+            ? { text: s.materialText.slice(0, 60000) }
+            : {}),
+        },
+      };
       try {
         await ensureBackendIdentity();
-        await backendMutation('study:saveDiagnostic', {
-          course: s.course, topic, customTopic: '', style: s.style,
-          confidence: s.confidence, energy: s.energy, sleep: s.sleep, stress: s.stress,
-          timeAvailable: s.timeAvailable, calendar: s.calendar,
-          answers: Object.fromEntries(Object.entries(s.diagAnswers).map(([k, value]) => [String(k), Number(value)])),
-          ...(nextState.scoreBefore != null ? { scoreBefore: nextState.scoreBefore } : {}),
-          ...(plan ? { plan } : {}),
-          material: {
-            name: s.materialName || '', source: s.materialText ? (s.materialSource === 'upload' ? 'upload' : 'paste') : 'none',
-            wordCount: words, charCount: s.materialText.length, contentHash: await sha256Hex(s.materialText),
-            ...(s.profile.account && s.profile.materialSync && s.materialText
-              ? { text: s.materialText.slice(0, 60000) }
-              : {}),
-          },
-        });
+        const result = await backendMutation('study:saveDiagnostic', diagnosticArgs);
+        removePendingSync('diagnostic');
+        // Store the server stamp so the next merge does not treat our
+        // own save as a newer diagnostic and clear the report.
+        if (result?.savedAt) {
+          nextState.diagnosticSavedAt = result.savedAt;
+          nextState.diagnosticSavedSignature = diagnosticSignature(nextState);
+          setS(nextState);
+          persistState(nextState);
+        }
         savedWhere = 'and synced';
-      } catch { savedWhere = 'on this device. Backend sync will retry later'; }
+      } catch {
+        enqueuePendingSync({ id: 'diagnostic', path: 'study:saveDiagnostic', args: diagnosticArgs });
+        savedWhere = 'on this device. Backend sync is queued and will retry when you are back online';
+      }
     }
     setDiagnosticSaveMsg(complete
       ? `Saved at ${time} ${savedWhere}. ${summary} Your plan is built: ${plan.minutes} min, ${plan.intensity}.`
@@ -1031,7 +1166,8 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         }
       }
     }
-    const nextState = { ...s, circleCode: code, joined: true, onboarded: true };
+    clearPendingJoin();
+    const nextState = { ...stateRef.current, circleCode: code, joined: true, onboarded: true };
     setS(nextState);
     goTab('circle', nextState);
   }
@@ -1069,7 +1205,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     circleCall('heartbeat');
   }
   async function updateCirclePersonal(patch) {
-    const nextPersonal = { ...circlePersonal, ...patch };
+    const nextPersonal = { ...circlePersonal, ...patch, ...(patch.minutes ? { minutesChosen: true } : {}) };
     up({ circlePersonal: nextPersonal });
     if (!s.joined || !s.circleCode) return;
     if (!backendEnabled()) { setCircleMsg('Choice saved on this device. Circle sync is unavailable until the updated backend is synced.'); return; }
@@ -1206,6 +1342,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     const aiState = effectiveAiState();
     if (!aiReady(aiState)) {
       setQuestion(null);
+      practiceRequestedRef.current = '';
       setQuestionMode(section === 'circle' || sessionModeRef.current === 'circle' ? circleMaterial.message : aiBlockedReason(aiState));
       setPicked(null);
       return;
@@ -1219,11 +1356,19 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       setQuestionMode(`AI practice from ${section === 'circle' || sessionModeRef.current === 'circle' ? circleMaterialName : 'your material'}`);
     } else {
       setQuestion(null);
-      setQuestionMode(result.ok && result.data.insufficient ? `Material not enough yet: ${result.data.reason}` : 'AI unavailable right now. No preset question was loaded.');
+      // Clear the request guard so Try again can actually retry
+      // instead of the card sitting on "being made" forever.
+      practiceRequestedRef.current = '';
+      setQuestionMode(result.ok && result.data.insufficient ? `Material not enough yet: ${result.data.reason}` : 'AI unavailable right now. No preset question was loaded. Tap Try again when you are ready.');
     }
     setPicked(null);
   }
   function nextQuestion(diff, seen) { generatePractice(diff, seen); }
+  function retryPractice() {
+    practiceRequestedRef.current = '';
+    setQuestionMode('');
+    generatePractice(difficulty, answered);
+  }
   useEffect(() => {
     const inCircleSession = section === 'circle' && circleSessionState === 'active';
     if (!loaded || (section !== 'session' && !inCircleSession) || (section === 'session' && !s.plan) || answered.length || picked != null) return;
@@ -1246,12 +1391,12 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     setDifficulty(nextDifficulty(difficulty, correct));
   }
   async function completeSession(options = {}) {
-    if (completingRef.current) return;
-    if (!sessionActive) { if (section === 'circle') return; goTab('progress'); return; }
+    if (completingRef.current) return false;
+    if (!sessionActive) { if (section === 'circle') return false; goTab('progress'); return false; }
     const completingCircle = sessionModeRef.current === 'circle';
     const elapsedSeconds = timer ? Math.max(0, timer.total - rem) : 0;
     if (needsEarlyFinishConfirm({ elapsedSeconds, answered: answered.length, fromTimerZero: Boolean(options.fromTimerZero) })
-      && !window.confirm('This session is under 1 minute with no practice questions answered. Finish and save it to Progress anyway?')) return;
+      && !window.confirm('This session is under 1 minute with no practice questions answered. Finish and save it to Progress anyway?')) return false;
     completingRef.current = true;
     setCompletingSession(true);
     try {
@@ -1261,7 +1406,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         id: timer?.sessionId || 'sess-' + Date.now(), at: Date.now(), topic: completingCircle ? circleTopic : topic, course: completingCircle ? circleCourse : s.course,
         minutes: timer ? Math.max(1, Math.round(elapsedSeconds / 60)) : (completingCircle ? circlePersonal.minutes : (s.plan?.minutes || 0)),
         correct: correctCount, answered: totalQ, score,
-        energy: completingCircle ? circlePersonal.energy : s.energy, stress: s.stress, fuzzy: s.fuzzy, reflection: s.reflection,
+        energy: completingCircle ? circlePersonal.energy : s.energy, stress: s.stress, fuzzy: clampReflection(s.fuzzy, FUZZY_LIMIT), reflection: clampReflection(s.reflection, REFLECTION_LIMIT),
       };
       const nextState = { ...s, sessionsList: appendSessionOnce(s.sessionsList, record) };
       setS(nextState);
@@ -1269,21 +1414,25 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       finishedRef.current = completingCircle; setCircleFinished(completingCircle); setCircleTimeUpPrompt(false);
       let backendSaved = false;
       let allFinished = false;
-      if (backendEnabled() && !backendDownRef.current) {
+      if (backendEnabled()) {
+        const sessionArgs = {
+          ...(completingCircle && s.joined && s.circleCode ? { code: s.circleCode } : {}),
+          clientSessionId: record.id, course: record.course || '', topic: record.topic || '',
+          minutes: record.minutes, correct: record.correct, answered: record.answered,
+          ...(record.score != null ? { score: record.score } : {}),
+          energy: record.energy, stress: record.stress, fuzzy: record.fuzzy || '',
+          reflection: record.reflection || '', completedAt: record.at,
+        };
         try {
+          if (backendDownRef.current) throw new Error('backend down');
           await ensureBackendIdentity();
-          const result = await backendMutation('study:completeSession', {
-            ...(completingCircle && s.joined && s.circleCode ? { code: s.circleCode } : {}),
-            clientSessionId: record.id, course: record.course || '', topic: record.topic || '',
-            minutes: record.minutes, correct: record.correct, answered: record.answered,
-            ...(record.score != null ? { score: record.score } : {}),
-            energy: record.energy, stress: record.stress, fuzzy: record.fuzzy || '',
-            reflection: record.reflection || '', completedAt: record.at,
-          });
+          const result = await backendMutation('study:completeSession', sessionArgs);
+          removePendingSync(`session:${record.id}`);
           backendSaved = true;
           allFinished = Boolean(result?.allFinished);
         } catch {
-          setCircleMsg('Session saved on this device. Backend sync will retry later.');
+          enqueuePendingSync({ id: `session:${record.id}`, path: 'study:completeSession', args: sessionArgs });
+          setCircleMsg('Session saved on this device. Backend sync is queued and will retry when you are back online.');
         }
       }
       setTimer(null); setSessionActive(false);
@@ -1308,9 +1457,10 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           circleCall('heartbeat');
           document.getElementById('circle-completion-summary')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 80);
-      } else {
+      } else if (!options.fromCountdown) {
         goTab('progress', nextState);
       }
+      return true;
     } finally {
       completingRef.current = false;
       setCompletingSession(false);
@@ -1365,7 +1515,15 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       if (localStorage.getItem(handledKey)) return;
       localStorage.setItem(handledKey, '1');
     } catch {}
-    if (!(sessionActiveRef.current && sessionModeRef.current === 'circle')) startCircleSession();
+    if (sessionActiveRef.current && sessionModeRef.current === 'solo') {
+      // A countdown must not silently destroy a running solo session.
+      const join = window.confirm('Your circle session is starting, but your solo session is still running. Tap OK to save the solo session to Progress and join the circle. Tap Cancel to keep your solo session.');
+      if (!join) {
+        setCircleMsg('You kept your solo session. Join the circle session from Circle when you are ready.');
+        return;
+      }
+      completeSession({ fromCountdown: true }).then(saved => { if (saved) startCircleSession(); else setCircleMsg('Solo session kept. Join the circle session from Circle when you are ready.'); });
+    } else if (!(sessionActiveRef.current && sessionModeRef.current === 'circle')) startCircleSession();
     else if (section !== 'circle') goTab('circle');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, s.joined, s.circleCode, circleSession?.startTogetherAt, circleSession?.circleSessionId, circleSessionState, nowTick]);
@@ -1392,17 +1550,43 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, s.joined, s.circleCode, circleSession?.circleSessionEndedAt]);
   async function askCircle() {
-    if (!stuck.trim()) return;
-    if (s.joined) await circleCall('message', { text: `I'm stuck on: ${stuck.trim()}`, kind: 'stuck' });
-    up({ resources: [{ id: 'stuck-' + Date.now(), kind: 'stuck', title: `Stuck: ${stuck.trim()}`, topic, by: s.profile.name }, ...s.resources] });
-    setStuck(''); setBoardMsg('Posted to the board. Your circle can see the stuck point.');
+    const text = stuck.trim();
+    if (!text) return;
+    const item = { kind: 'stuck', title: `Stuck: ${text}`.slice(0, 220), topic };
+    if (s.joined) {
+      // Board first: other members must actually see it on the wall,
+      // not only as a chat message. Chat is the notification.
+      const posted = await circleCall('resource', item);
+      if (!posted) {
+        setBoardMsg('Could not post to the board just now. Your stuck point is still in the box. Try again.');
+        return;
+      }
+      const messaged = await circleCall('message', { text: `I'm stuck on: ${text}`, kind: 'stuck' });
+      up({ resources: [{ id: posted.id || 'stuck-' + Date.now(), ...item, by: s.profile.name }, ...s.resources] });
+      setStuck('');
+      setBoardMsg(messaged
+        ? 'Posted to the board. Your circle can see the stuck point.'
+        : 'Posted to the board. The chat message did not send, but the board item is live for your circle.');
+      return;
+    }
+    up({ resources: [{ id: 'stuck-' + Date.now(), ...item, by: s.profile.name }, ...s.resources] });
+    setStuck(''); setBoardMsg('Saved to your board. Join a circle to share it with classmates.');
   }
   async function addResource() {
     if (!resTitle.trim()) { document.getElementById('resource-title')?.focus(); scrollToId('board-add'); return; }
-    const item = { kind: resKind, title: resTitle.trim(), topic };
-    if (s.joined) await circleCall('resource', item);
+    const item = { kind: resKind, title: resTitle.trim().slice(0, 220), topic };
+    if (s.joined) {
+      const posted = await circleCall('resource', item);
+      if (!posted) {
+        setBoardMsg('Could not add to the board just now. Your title is still in the box. Try again.');
+        return;
+      }
+      up({ resources: [{ id: posted.id || 'r-' + Date.now(), ...item, by: s.profile.name }, ...s.resources] });
+      setResTitle(''); setBoardMsg('Added to the board. Your circle can see it.');
+      return;
+    }
     up({ resources: [{ id: 'r-' + Date.now(), ...item, by: s.profile.name }, ...s.resources] });
-    setResTitle(''); setBoardMsg('Added to the board.');
+    setResTitle(''); setBoardMsg('Added to your board. Join a circle to share it.');
   }
   async function markResource(resource, kind) {
     const id = typeof resource === 'object' ? resource?.id : resource;
@@ -1420,8 +1604,13 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       }
       serverId = match.id;
     }
-    try { await backendMutation('board:markResource', { resourceId: serverId, kind }); }
-    catch { setBoardMsg('Mark saved on this device. Backend sync will retry later.'); }
+    try {
+      await backendMutation('board:markResource', { resourceId: serverId, kind });
+      removePendingSync(`mark:${serverId}:${kind}`);
+    } catch {
+      enqueuePendingSync({ id: `mark:${serverId}:${kind}`, path: 'board:markResource', args: { resourceId: serverId, kind } });
+      setBoardMsg('Mark saved on this device. Backend sync is queued and will retry when you are back online.');
+    }
   }
   useEffect(() => {
     if (!loaded || !backendEnabled() || !(s.pendingBoardMarks || []).length || !serverResources.length) return;
@@ -1626,7 +1815,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     diagScore, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, diagnosticClean, diagnosticSaved, generateDiagnostic, aiBusy, aiDiagMsg, questionMode, analyseReflection, summarisePitfalls, joinCode, setJoinCode, joinCircle, createCircle,
     msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, copied, setCopied, startSession, startCircleSession, sessionMode, circleFinished, circleCompletion, circleTimeUpPrompt, completingSession, stayInCircle, viewCircleProgress, leaveCircleFromSummary, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, circleMaterial, sharedMaterialText, completeSession,
     timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty,
-    question, picked, answer, nextQuestion, answered, correctCount, sessionActive,
+    question, picked, answer, nextQuestion, retryPractice, answered, correctCount, sessionActive,
     stuck, setStuck, startSession, addResource, askCircle, markResource, boardMsg, circleMsg, setCircleMsg, resKind, setResKind, resTitle, setResTitle, resources,
     dailyProgress, chartData, chartPts, chartX, signInGuest, scrollToId,
     accountPanelProps: {

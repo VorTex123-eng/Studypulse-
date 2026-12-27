@@ -2,7 +2,23 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 // Session page. Route file: app/session/page.js
 // Visual identity: one quiet focus room, timer first, then three steps.
-export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved, focus }) {
+// Defined outside the page component: an inner definition remounts on
+// every timer tick and keyboard focus on the header is lost each second.
+function StepHeader({ step, kicker, title, expanded, done, status, onChoose }) {
+  return (
+    <button type="button" className="session-step-head" aria-expanded={expanded} aria-controls={`session-step-body-${step}`} onClick={() => onChoose(step)}>
+      <span className={`step-badge${done ? ' done' : ''}`} aria-hidden="true">{done ? '✓' : step}</span>
+      <span className="session-step-head-copy">
+        <span className="kicker">{kicker}</span>
+        <span className="session-step-title">{title}</span>
+        <span className="session-step-status">{status}</span>
+      </span>
+      <span className="session-step-chevron" aria-hidden="true">⌄</span>
+    </button>
+  );
+}
+
+export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, retryPractice, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved, focus }) {
   const finished = allMembers.filter(m => m.progress >= 100).length;
   const plannedSeconds = s.plan ? s.plan.minutes * 60 : 0;
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
@@ -83,17 +99,6 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
     3: (s.fuzzy || s.reflection) ? 'Trail saved' : 'Before you finish',
   };
   const stepDone = { 1: answered.length > 0, 2: answered.length > 0, 3: Boolean(s.fuzzy || s.reflection) };
-  const StepHeader = ({ step, kicker, title }) => (
-    <button type="button" className="session-step-head" aria-expanded={expandedStep === step} aria-controls={`session-step-body-${step}`} onClick={() => chooseStep(step)}>
-      <span className={`step-badge${stepDone[step] ? ' done' : ''}`} aria-hidden="true">{stepDone[step] ? '✓' : step}</span>
-      <span className="session-step-head-copy">
-        <span className="kicker">{kicker}</span>
-        <span className="session-step-title">{title}</span>
-        <span className="session-step-status">{stepStatus[step]}</span>
-      </span>
-      <span className="session-step-chevron" aria-hidden="true">⌄</span>
-    </button>
-  );
   return (
     <div className="section-page session-page">
       <header className="page-hero session-hero">
@@ -164,7 +169,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
         </div>
         <div className={`session-layout session-accordion session-expanding${expandedStep ? ` has-expanded expanded-${expandedStep}` : ' is-three'}`}>
           <article id="session-step-1" className={`card session-step-card explain-card${expandedStep===1?' is-open is-expanded':expandedStep?' is-secondary':' is-column'}${mobileStep===1?' mobile-open':' mobile-closed'}`}>
-            <StepHeader step={1} kicker={`Read · ${s.style}`} title="Read your material now" />
+            <StepHeader step={1} kicker={`Read · ${s.style}`} title="Read your material now" expanded={expandedStep===1} done={stepDone[1]} status={stepStatus[1]} onChoose={chooseStep} />
             <div id="session-step-body-1" className="session-step-body" data-mobile-hidden={mobileStep!==1}><div className="session-step-body-inner">
             <div className="session-read-grid"><div>
             <p className="session-read-note">Open your book, notes or PDF and read for this session. StudyPulse does not replace your material. It helps when you get stuck, then checks you with practice.</p>
@@ -206,7 +211,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
           </article>
 
           <article id="session-step-2" className={`card session-step-card practice-card${expandedStep===2?' is-open is-expanded':expandedStep?' is-secondary':' is-column'}${mobileStep===2?' mobile-open':' mobile-closed'}`}>
-            <StepHeader step={2} kicker={`Practice · difficulty ${difficulty}/3`} title="Prove it to yourself" />
+            <StepHeader step={2} kicker={`Practice · difficulty ${difficulty}/3`} title="Prove it to yourself" expanded={expandedStep===2} done={stepDone[2]} status={stepStatus[2]} onChoose={chooseStep} />
             <div id="session-step-body-2" className="session-step-body" data-mobile-hidden={mobileStep!==2}><div className="session-step-body-inner"><div className="session-practice-inner">
             {question ? <>
               <p className="practice-question"><b>{question.q}</b></p>
@@ -219,19 +224,25 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
               </>}
               <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
             {questionMode && <span className="pill">{aiBusy === 'practice' ? 'Making next question…' : questionMode}</span>}
-            </> : <p className="muted">{diagnosticSaved && s.aiConsent ? 'Your first practice question is being made from your saved material.' : 'No practice question yet. Questions are made only from your material.'}</p>}
+            </> : aiBusy === 'practice'
+              ? <p className="muted">Your first practice question is being made from your saved material.</p>
+              : questionMode
+                ? <><p className="muted" role="status">{questionMode}</p><button type="button" className="btn lime" onClick={retryPractice}>Try again</button></>
+                : <p className="muted">{diagnosticSaved && s.aiConsent ? 'Your first practice question is being made from your saved material.' : 'No practice question yet. Questions are made only from your material.'}</p>}
             {question && !sessionActive && <p className="muted small">Question ready. Start the session to answer it.</p>}
             </div></div></div>
           </article>
 
           <article id="session-step-3" className={`card session-step-card reflect-card${expandedStep===3?' is-open is-expanded':expandedStep?' is-secondary':' is-column'}${mobileStep===3?' mobile-open':' mobile-closed'}`}>
-            <StepHeader step={3} kicker="Reflect" title="Leave a trail" />
+            <StepHeader step={3} kicker="Reflect" title="Leave a trail" expanded={expandedStep===3} done={stepDone[3]} status={stepStatus[3]} onChoose={chooseStep} />
             <div id="session-step-body-3" className="session-step-body" data-mobile-hidden={mobileStep!==3}><div className="session-step-body-inner">
             <div className="session-reflect-grid">
               <div><label htmlFor="session-fuzzy">What still feels fuzzy?</label>
-              <textarea id="session-fuzzy" rows="3" placeholder="The part I still cannot explain without notes…" value={s.fuzzy} onChange={e => up({ fuzzy: e.target.value })} /></div>
+              <textarea id="session-fuzzy" rows="3" maxLength="500" placeholder="The part I still cannot explain without notes…" value={s.fuzzy} onChange={e => up({ fuzzy: e.target.value.slice(0, 500) })} />
+              <p className="muted small">{(s.fuzzy || '').length}/500</p></div>
               <div><label htmlFor="session-reflection">One line you will remember</label>
-              <textarea id="session-reflection" rows="3" placeholder="The rule in my own words…" value={s.reflection} onChange={e => up({ reflection: e.target.value })} /></div>
+              <textarea id="session-reflection" rows="3" maxLength="1000" placeholder="The rule in my own words…" value={s.reflection} onChange={e => up({ reflection: e.target.value.slice(0, 1000) })} />
+              <p className="muted small">{(s.reflection || '').length}/1000</p></div>
             </div>
             <p className="muted small">We will use this in your next session.</p>
             <button type="button" className="btn ghost" disabled={aiBusy === 'reflection' || (!s.reflection.trim() && !s.fuzzy.trim())} onClick={analyseReflection}>

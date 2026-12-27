@@ -32,6 +32,23 @@ export const resourceKind = v.union(
   v.literal("stuck"),
   v.literal("link"),
 );
+export const diagnosticQuestionValidator = v.object({
+  q: v.string(),
+  options: v.array(v.string()),
+  answer: v.number(),
+  why: v.optional(v.string()),
+  focus: v.optional(v.string()),
+  topic: v.optional(v.string()),
+});
+export const diagnosticReportValidator = v.object({
+  total: v.number(),
+  correct: v.number(),
+  score: v.number(),
+  weakTopics: v.array(v.string()),
+  strongTopics: v.array(v.string()),
+  recommendation: v.string(),
+  advice: v.string(),
+});
 export const planValidator = v.object({
   minutes: v.number(),
   intensity: v.string(),
@@ -231,6 +248,12 @@ export default defineSchema({
     answers: v.record(v.string(), v.number()),
     scoreBefore: v.optional(v.number()),
     plan: v.optional(planValidator),
+    // The marked report itself, so merging server state or signing in
+    // on a second phone keeps questions, score and weak topics.
+    aiQuestions: v.optional(v.array(diagnosticQuestionValidator)),
+    diagReport: v.optional(diagnosticReportValidator),
+    diagSubmittedAt: v.optional(v.number()),
+    intensityChoice: v.optional(v.string()),
     savedAt: v.number(),
     updatedAt: v.number(),
   }).index("by_userId", ["userId"]),

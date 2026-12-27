@@ -426,13 +426,18 @@ export const updateCircleSettings = mutation({
     let materialSharedNow = false;
     if (args.shareMaterial !== undefined) {
       if (args.shareMaterial) {
-        const text = cleanLongText(args.sharedMaterialText || "", 60000, "Shared material");
+        // No text sent means keep the copy members already have. A
+        // settings save must never silently reshare newer notes; the
+        // client sends text only on an explicit share or replace.
+        const text = args.sharedMaterialText === undefined
+          ? (circle.sharedMaterialText || "")
+          : cleanLongText(args.sharedMaterialText || "", 60000, "Shared material");
         if (text.trim().length < 120) throw new ConvexError("Add at least 120 characters of material before sharing it with the circle");
         materialSharedNow = text !== (circle.sharedMaterialText || "");
         patch.sharedMaterialText = text;
         patch.sharedMaterialName = cleanText(args.sharedMaterialName || "Admin material", 180, "Shared material name");
         patch.sharedMaterialBy = user._id;
-        patch.sharedMaterialAt = now;
+        patch.sharedMaterialAt = materialSharedNow ? now : (circle.sharedMaterialAt ?? now);
         patch.sharedMaterialState = "shared";
       } else {
         patch.sharedMaterialText = null;
