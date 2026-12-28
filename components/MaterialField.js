@@ -24,8 +24,9 @@ export default function MaterialField({ s, up, matStats, materialMsg, setMateria
         {showEditor && (
           <>
             <label htmlFor="material-text">Notes or past questions</label>
-            <textarea id="material-text" rows="5" placeholder="Paste your notes or past questions here."
-              value={s.materialText} onChange={e => { up({ materialText: e.target.value, materialName: '', materialSource: 'paste' }); setMaterialMsg(''); }} />
+            <textarea id="material-text" rows="5" maxLength="60000" placeholder="Paste your notes or past questions here."
+              value={s.materialText} onChange={e => { up({ materialText: e.target.value.slice(0, 60000), materialName: '', materialSource: 'paste' }); setMaterialMsg(e.target.value.length >= 60000 ? 'Material limit reached: first 60,000 characters kept.' : ''); }} />
+            <p className="muted small">{String(s.materialText || '').length.toLocaleString()}/60,000 characters</p>
           </>
         )}
         <div className="material-row">

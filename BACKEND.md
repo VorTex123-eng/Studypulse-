@@ -5,9 +5,35 @@ Convex project `studypulse` dev deployment is
 `https://lovely-platypus-943.eu-west-1.convex.cloud` (public URL, not a
 secret). The frontend flag is enabled and points at that URL. Circle,
 board, diagnostic and session sync run on Convex. If the connection is
-interrupted, the app falls back to device state and temporary
-`/api/circle` sync and says so.
+interrupted, the app falls back to device state and says so. The old
+temporary `/api/circle` sync is disabled (410, see below) because it was
+unauthenticated.
 Do not reuse the Studypath Convex deployment.
+
+### Operational risk: live traffic on a dev deployment
+
+Production currently runs on the Convex **dev** deployment. That works,
+but it is a real operational risk, recorded here so it is a known
+trade-off and not an accident:
+
+- Every `npx convex dev` sync pushes schema and functions straight to
+  the deployment live users are on. There is no staging step, so a bad
+  schema change or a half-finished function reaches real students
+  immediately, and preview builds share the same data as production.
+- Dev deployments are meant for development: they can be reset or
+  deleted from the dashboard more casually than a production
+  deployment, and their environment variables (email provider keys
+  included) sit next to day-to-day development work.
+- Account, circle and material data for real users lives there, so
+  backup, retention and access control matter as much as they would in
+  production, without production's guardrails.
+
+Do not migrate to a production deployment unilaterally. Moving means a
+new deployment URL, fresh environment variables, a data migration plan
+for accounts/circles/sessions, and updating `NEXT_PUBLIC_CONVEX_URL`
+plus `CONVEX_URL` on Vercel in the same change. That is Eghosa's call,
+with a planned window; the steps under "Production later" are the
+starting point when he makes it.
 
 ## What is built
 
@@ -87,9 +113,24 @@ only, set the Vercel build command to
 `npx convex deploy --cmd-url-env-var-name NEXT_PUBLIC_CONVEX_URL --cmd 'npm run build'`,
 and keep `NEXT_PUBLIC_STUDYPULSE_CONVEX_ENABLED=1`.
 
-If Convex is unreachable, local state still saves, circles use temporary
-sync, and the UI says connection interrupted. Real backend
-errors, such as a wrong room code, still show as errors.
+If Convex is unreachable, local state still saves and the UI says
+connection interrupted. There is no temporary circle sync anymore:
+`/api/circle` answers 410 in production. Real backend errors, such as a
+wrong room code, still show as errors.
+
+## `/api/circle` is disabled
+
+The root `api/circle.js` function used to hold circles in function
+memory with no authentication: anyone who guessed a code could read
+members, messages and resources or post as anyone, and state vanished
+on instance restart. It now returns `410 Gone` with code
+`circle-disabled` for every method and stores nothing. The in-memory
+store remains only for the local static proof server
+(`scripts/serve-static.mjs` mounts the same handler): start it with
+`STUDYPULSE_ENABLE_LOCAL_CIRCLE=1 npm start` to exercise it locally.
+The flag is ignored when Vercel markers are present or
+`NODE_ENV=production`, so it cannot re-enable the store when deployed.
+Never set it in Vercel.
 
 ## Tests
 
@@ -119,25 +160,59 @@ output validation on the server:
   shape session length and intensity through the deterministic plan.
 - Provider output must match the expected JSON shape or it is dropped.
 
-Consent and privacy:
+Consent, authorisation and privacy:
 
 - The student must tick "Use AI with my material" in Diagnostic Step 2.
-  Until then, no material text leaves the device.
-- With consent on, the client sends a bounded excerpt (max 24,000
-  characters: start, middle and end) to `/api/ai`, which forwards it to
-  Gemini. Reflection and board summaries send only that reflection or
-  those board titles.
+  Until then, no material text leaves the device, and the client does
+  not even call `/api/ai`.
+- Consent alone is not authorisation. The client attaches the stored
+  guest identity or account session credential from device storage, and
+  `/api/ai` verifies it server-side by calling Convex
+  `study:getMyState` on the deployment URL from `CONVEX_URL` (falling
+  back to `NEXT_PUBLIC_CONVEX_URL`; only a `*.convex.cloud` origin is
+  accepted). No credential is a 401, an invalid or expired one is a
+  401, and an unreachable or unconfigured Convex check fails closed
+  with 503. Gemini is never called before verification passes. The
+  returned state is discarded, never logged, returned or forwarded.
+- With consent on and the credential verified, the client sends a
+  bounded excerpt (max 24,000 characters: start, middle and end) to
+  `/api/ai`, which forwards it to Gemini for diagnostic, explain and
+  practice only. Reflection sends only the reflection text, pitfalls
+  only the board titles; the server strips material from those tasks
+  even if a client sends it, and the client never attaches it.
+- Student text (material, stuck question, reflection, board titles,
+  topics) is fenced in the prompt behind a per-request random delimiter
+  and the system prompt treats fenced content as untrusted data, never
+  instructions, so material cannot close its own fence and redirect
+  the model. An empty or invalid stuck question is rejected instead of
+  becoming a generic explanation.
 - The server rejects requests without consent, oversized material and
-  unknown tasks, rate limits per IP (best effort, 60 per 10 minutes per
-  instance) and times out each model attempt after 15 seconds. The client
-waits up to 40 seconds for the model chain.
+  unknown tasks, rate limits per platform IP and per identity (best
+  effort, 60 per 10 minutes per instance; buckets expire and evict
+  oldest-first, never wholesale-cleared). The IP comes from Vercel's
+  `x-vercel-forwarded-for` / `x-real-ip` headers, never the
+  client-controllable first `x-forwarded-for` entry. Each model attempt
+  times out after 16 seconds; the client waits up to 70 seconds for the
+  chain and its compact retry.
 
 Model chain: `GEMINI_MODEL` first, then comma-separated
 `GEMINI_FALLBACK_MODELS`. Defaults are `gemini-3.5-flash-lite` then
-`gemini-3.1-flash-lite`. A failed, timed-out or malformed response
-moves to the next model. If every model fails, or no key is set, the
-API returns `local-fallback` and the UI labels local content
-"AI unavailable".
+`gemini-3.1-flash-lite`, verified from live Gemini responses in
+production. A failed, timed-out or malformed response moves to the
+next model. If every model fails, or no key is set, the API returns
+`local-fallback` and the UI labels local content "AI unavailable".
+
+Security headers are set in `vercel.json` for every route (CSP,
+`nosniff`, frame denial, `no-referrer`, permissions policy, COOP),
+because Next `headers()` do not apply to a static export. The CSP has
+no `unsafe-eval`: vendored pdf.js 3.11.174 probes `isEvalSupported`
+(`new Function("")` in a try/catch) and falls back to uncompiled paths
+when eval is blocked, and Mammoth's bundled Bluebird disables
+evaluation in browsers. Worker (`'self' blob:`), image/font data and
+blob, and Convex `https`/`wss` connect sources stay allowed so PDF
+extraction and realtime sync keep working. Next is pinned at 15.5.31
+(latest 15.5.x when checked); run `npm audit` where the registry
+allows it and treat a blocked audit endpoint as unknown, not clean.
 
 ### Set the key on Vercel (no secret in chat or git)
 
@@ -147,15 +222,24 @@ API returns `local-fallback` and the UI labels local content
 3. Add `GEMINI_API_KEY` with the key value, Production (and Preview if
    wanted). Do not prefix it with `NEXT_PUBLIC_`. That would ship it to
    the browser.
-4. Optional: add `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` to change
+4. Add `CONVEX_URL` with the StudyPulse Convex deployment URL (the same
+   public URL as `NEXT_PUBLIC_CONVEX_URL`). `/api/ai` needs it at
+   runtime to verify guest/account credentials against
+   `study:getMyState`; the build-time defaults in `next.config.mjs` do
+   not reach the standalone function. Without it, AI fails closed with
+   `auth-unavailable`. Keep `NEXT_PUBLIC_CONVEX_URL` and
+   `NEXT_PUBLIC_STUDYPULSE_CONVEX_ENABLED=1` set for the frontend build
+   too, so both sides point at the same deployment.
+5. Optional: add `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` to change
    the chain without a code change.
-5. Redeploy, then smoke test: sign in, add material in Diagnostic,
+6. Redeploy, then smoke test: sign in, add material in Diagnostic,
    tick AI consent, tap "Make questions from my material". Questions
    labelled "AI questions from your material" mean the chain works.
-   "AI unavailable" means check the env var name and redeploy.
+   "AI unavailable" means check the env var names and redeploy.
 
-Local development: put `GEMINI_API_KEY=` in `.env.local` (gitignored).
-Never commit a real key. `.env.example` stays blank.
+Local development: put `GEMINI_API_KEY=` and `CONVEX_URL=` in
+`.env.local` (gitignored). Never commit a real key. `.env.example`
+stays blank.
 
 
 ## Circle finish flow

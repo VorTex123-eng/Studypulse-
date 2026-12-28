@@ -69,7 +69,7 @@ export default function AccountPanel({
     onModeChange?.(next);
   }
 
-  async function run(kind, work) {
+  async function run(kind, work, onError) {
     setBusy(kind);
     setMsg('');
     setMsgKind('');
@@ -91,6 +91,7 @@ export default function AccountPanel({
         }
       }
     } catch (error) {
+      onError?.();
       setMsg(error?.message || 'Something went wrong. Try again.');
       setMsgKind('error');
     } finally {
@@ -193,8 +194,9 @@ export default function AccountPanel({
           id={`${idPrefix}-${label.replace(/\s+/g, '-').toLowerCase()}`}
           type={showPassword ? 'text' : 'password'}
           autoComplete={autoComplete}
+          maxLength="128"
           value={value}
-          onChange={event => setValue(event.target.value)}
+          onChange={event => setValue(event.target.value.slice(0, 128))}
           required
         />
         <button type="button" className="account-show" onClick={() => setShowPassword(v => !v)} aria-pressed={showPassword}>
@@ -280,7 +282,7 @@ export default function AccountPanel({
             onChange={event => {
               const next = event.target.checked;
               setMaterialSync(next);
-              run('material', () => onToggleMaterialSync(next));
+              run('material', () => onToggleMaterialSync(next), () => setMaterialSync(!next));
             }}
           />
           <span>
@@ -315,8 +317,9 @@ export default function AccountPanel({
               id={`${idPrefix}-delete-confirm`}
               autoComplete="off"
               placeholder="DELETE"
+              maxLength="6"
               value={deleteConfirm}
-              onChange={event => setDeleteConfirm(event.target.value)}
+              onChange={event => setDeleteConfirm(event.target.value.slice(0, 6))}
               required
             />
             <button
@@ -330,7 +333,7 @@ export default function AccountPanel({
         </details>
         {message}
         <button className="btn ghost" type="button" disabled={Boolean(busy)} onClick={() => run('signout', onSignOut)}>
-          {busy === 'signout' ? 'Signing out…' : 'Sign out'}
+          {busy === 'signout' ? 'Signing out…' : 'Sign out and clear this device'}
         </button>
       </div>
     );
@@ -360,9 +363,9 @@ export default function AccountPanel({
                 : 'Your diagnostic, circle and progress will follow you to another phone.'}
           </p>
           <label htmlFor={`${idPrefix}-name`}>Your name</label>
-          <input id={`${idPrefix}-name`} autoComplete="name" placeholder="e.g. Eghosa" value={name} onChange={event => setName(event.target.value)} required />
+          <input id={`${idPrefix}-name`} autoComplete="name" maxLength="60" placeholder="e.g. Eghosa" value={name} onChange={event => setName(event.target.value.slice(0, 60))} required />
           <label htmlFor={`${idPrefix}-email`}>Email</label>
-          <input id={`${idPrefix}-email`} type="email" autoComplete="email" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value)} required />
+          <input id={`${idPrefix}-email`} type="email" autoComplete="email" maxLength="254" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value.slice(0, 254))} required />
           {passwordField('Password', password, setPassword, 'new-password')}
           {passwordField('Repeat password', confirm, setConfirm, 'new-password')}
           {checksList}
@@ -390,7 +393,7 @@ export default function AccountPanel({
           <h3>Sign in</h3>
           <p className="muted small">Use the email and password from your StudyPulse account. Your diagnostic, circle and progress load from your account.</p>
           <label htmlFor={`${idPrefix}-login-email`}>Email</label>
-          <input id={`${idPrefix}-login-email`} type="email" autoComplete="email" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value)} required />
+          <input id={`${idPrefix}-login-email`} type="email" autoComplete="email" maxLength="254" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value.slice(0, 254))} required />
           {passwordField('Password', password, setPassword, 'current-password')}
           {message}
           <button className="btn lime" type="submit" disabled={Boolean(busy)}>
@@ -405,7 +408,7 @@ export default function AccountPanel({
           <h3>Reset password</h3>
           <p className="muted small">Add your account email. If reset email is ready, a link that expires in 30 minutes will be sent. If it is not ready, we will say so plainly.</p>
           <label htmlFor={`${idPrefix}-forgot-email`}>Email</label>
-          <input id={`${idPrefix}-forgot-email`} type="email" autoComplete="email" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value)} required />
+          <input id={`${idPrefix}-forgot-email`} type="email" autoComplete="email" maxLength="254" placeholder="you@university.edu" value={email} onChange={event => setEmail(event.target.value.slice(0, 254))} required />
           {message}
           <button className="btn lime" type="submit" disabled={Boolean(busy)}>
             {busy === 'forgot' ? 'Checking…' : 'Send reset link'}
@@ -435,8 +438,8 @@ export default function AccountPanel({
       {onGuest && mode !== 'reset' && mode !== 'verify' && !successAction && (
         <div className="account-guest">
           <span>Just looking?</span>
-          <button className="btn ghost" type="button" onClick={onGuest}>Continue as guest</button>
-          <small>Guest work stays on this device until you create an account.</small>
+          <button className="btn ghost" type="button" onClick={onGuest}>{profile?.guest ? 'Continue or start as a new guest' : 'Continue as guest'}</button>
+          <small>{profile?.guest ? 'Same student keeps guest work. A new student clears it from this device.' : 'Guest work stays on this device until you create an account.'}</small>
         </div>
       )}
     </div>

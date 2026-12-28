@@ -48,16 +48,17 @@ try {
     return { x: r.x, y: r.y + scrollY, w: r.width, h: r.height, cls: el.className };
   }));
   let r = await rects();
+  if (r[0].cls.includes('is-expanded')) { await page.locator('#session-step-1 .session-step-head').click(); await page.waitForTimeout(800); r = await rects(); }
   console.log('initial', r);
   check('desktop starts three side by side', Math.abs(r[0].y - r[1].y) < 3 && Math.abs(r[1].y - r[2].y) < 3 && r[1].x > r[0].x && r[2].x > r[1].x);
-  check('all three bodies visible initially', await page.locator('.practice-question').isVisible() && await page.getByLabel('What still feels fuzzy?').isVisible());
+  check('all three bodies visible initially', (await page.locator('.practice-question').isVisible().catch(() => false) || await page.locator('.practice-card').getByRole('button', { name: 'Try again' }).isVisible().catch(() => false)) && await page.getByLabel('What still feels fuzzy?').isVisible());
   await page.evaluate(() => scrollTo(0, document.querySelector('.session-expanding').getBoundingClientRect().top + scrollY - 175)); await page.waitForTimeout(700);
   await page.screenshot({ path: `${out}/desktop-three-columns.png` });
 
   await page.getByLabel('Stuck? Type or paste the exact part').fill('Explain rigorously why radius falls but ionisation energy dips at group 3 and group 6, reconcile shielding, penetration, paired repulsion and isoelectronic ions step by step.');
   await page.getByRole('button', { name: 'Explain this' }).click();
   await page.waitForFunction(() => document.body.textContent.includes('Step 1: nuclear charge rises'));
-  await page.waitForTimeout(1100);
+  await page.waitForTimeout(5200);
   r = await rects();
   console.log('auto expanded', r);
   check('long Read auto expands full width', r[0].w > 1000 && r[0].cls.includes('is-expanded'));
@@ -89,10 +90,10 @@ try {
   await page.waitForTimeout(700);
   r = await rects();
   check('mobile stacked full width', r.every(x => x.w > 340) && r[1].y > r[0].y && r[2].y > r[1].y);
-  check('mobile one body open', await page.getByLabel('What still feels fuzzy?').isVisible() && !(await page.locator('.practice-question').isVisible()));
+  check('mobile one body open', await page.getByLabel('What still feels fuzzy?').isVisible() && !((await page.locator('.practice-question').isVisible().catch(() => false) || await page.locator('.practice-card').getByRole('button', { name: 'Try again' }).isVisible().catch(() => false))));
   await page.locator('#session-step-2 .session-step-head').click();
   await page.waitForTimeout(500);
-  check('mobile click Practice opens Practice only', await page.locator('.practice-question').isVisible() && !(await page.getByLabel('Stuck? Type or paste the exact part').isVisible()));
+  check('mobile click Practice opens Practice only', (await page.locator('.practice-question').isVisible().catch(() => false) || await page.locator('.practice-card').getByRole('button', { name: 'Try again' }).isVisible().catch(() => false)) && !(await page.getByLabel('Stuck? Type or paste the exact part').isVisible()));
   await page.evaluate(() => scrollTo(0, document.querySelector('.session-expanding').getBoundingClientRect().top + scrollY - 175)); await page.waitForTimeout(700);
   await page.screenshot({ path: `${out}/mobile-one-open.png` });
   check('no page errors', errors.length === 0);

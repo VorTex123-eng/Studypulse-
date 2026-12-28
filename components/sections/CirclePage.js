@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SegmentedControl, PillStepper, SCALE_LABELS } from '../controls.js';
 // Circle page. Route file: app/circle/page.js
 // Visual identity: a dark room. Members orbit the room code.
-export default function CirclePage({ s, up, topic, summary, peerCount, allMembers, messages, msgText, setMsgText, circleCall, circleAction, circleData, circleSessionState, circleCountdown, createCircle, joinCode, setJoinCode, joinCircle, copied, setCopied, circleMsg, setCircleMsg, startCircleSession, sessionMode, circleFinished, circleCompletion, circleTimeUpPrompt, completingSession, stayInCircle, viewCircleProgress, leaveCircleFromSummary, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, circleMaterial, sharedMaterialText, completeSession, timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, retryPractice, answered, correctCount, sessionActive, questionMode, analyseReflection, aiBusy }) {
+export default function CirclePage({ s, up, topic, summary, peerCount, allMembers, messages, msgText, setMsgText, circleCall, circleAction, switchCircle, endCircleSessionForEveryone, leaveCircle, deleteCircleForEveryone, actionBusy, circleData, circleSessionState, circleCountdown, createCircle, joinCode, setJoinCode, joinCircle, copied, setCopied, circleMsg, setCircleMsg, startCircleSession, sessionMode, circleFinished, circleCompletion, circleTimeUpPrompt, completingSession, stayInCircle, viewCircleProgress, leaveCircleFromSummary, circlePersonal, updateCirclePersonal, handleCircleMaterialFile, circleMaterialText, circleMaterialName, circleMaterial, sharedMaterialText, completeSession, timer, setTimer, rem, mmss, myProgress, explain, explainMode, explainLoading, retryExplain, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, retryPractice, answered, correctCount, sessionActive, questionMode, analyseReflection, aiBusy }) {
   const circle = circleData?.circle || {};
   const isAdmin = Boolean(circleData?.me?.isAdmin);
   const displayName = circle.name || s.circleName || `${circle.course || s.course || 'Study'} Circle`;
@@ -30,6 +30,22 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
     const sent = await circleCall('message', { text });
     if (sent) setMsgText('');
     else setCircleMsg('Message could not send just now. It is still in the box. Try again.');
+  };
+  const reportMember = async (m) => {
+    if (!window.confirm(`Report ${m.name}? This saves a report for review. The circle admin is not notified inside StudyPulse yet, so tell them directly if it is urgent.`)) return;
+    const result = await circleAction('circles:reportMember',
+      { targetUserId: m.id, reason: 'Reported from circle member list' },
+      'Report saved for review. The admin was not notified in the app.');
+    if (!result) setCircleMsg('Report could not be saved just now. Try again when you are back online.');
+  };
+  const blockMember = async (m, blocked) => {
+    if (!window.confirm(blocked
+      ? `Block ${m.name}? You will not see their circle messages, activity or member row. You can unblock below.`
+      : 'Unblock this member? Their messages and member row will show again.')) return;
+    const result = await circleAction('circles:blockMember',
+      { targetUserId: m.id, blocked },
+      blocked ? `${m.name} blocked. Their messages are hidden for you.` : 'Member unblocked.');
+    if (!result) setCircleMsg(blocked ? 'Block could not be saved just now. Try again.' : 'Unblock could not be saved just now. Try again.');
   };
   const settingsDirtyRef = useRef(false);
   const settingsServerKeyRef = useRef('');
@@ -109,9 +125,26 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
       </header>
 
       <section className="page-section circle-content">
+        {(s.circles || []).length > 1 && (
+          <nav className="card circle-switcher" aria-label="Your circles">
+            <div className="kicker">Your circles</div>
+            <div className="circle-switcher-row">
+              {s.circles.map(entry => (
+                <button key={entry.code} type="button"
+                  className={`btn ${entry.code === s.circleCode && s.joined ? 'lime' : 'ghost'}`}
+                  aria-current={entry.code === s.circleCode && s.joined ? 'true' : undefined}
+                  disabled={entry.code === s.circleCode && s.joined}
+                  onClick={() => switchCircle(entry.code)}>
+                  {entry.name || entry.course || 'Circle'} · {entry.code}{entry.isAdmin ? ' · admin' : ''}
+                </button>
+              ))}
+            </div>
+          </nav>
+        )}
+        {circleMsg && inSessionView && <p className="circle-msg circle-session-msg" role="status">{circleMsg}</p>}
         {circle.pinnedAnnouncement && <div className="card pinned-announcement"><span>Pinned by admin</span><b>{circle.pinnedAnnouncement}</b></div>}
         {circleSessionState === 'countdown' && <div className="card start-together"><b>Circle Session starts here in {countdown}s</b><span>At zero this page transitions into Circle Session with your own setup.</span>{isAdmin && <button className="btn ghost" onClick={() => circleAction('circles:cancelStartTogether', {}, 'Countdown cancelled. Your circle was notified.')}>Cancel countdown</button>}</div>}
-        {false && circleSessionState === 'active' && <div className="card start-together"><b>Circle Session is active</b><span>Finished members stay here and can encourage people still focusing.</span>{!inCircleTimer && !circleFinished && <button className="btn lime" onClick={() => startCircleSession()}>Join circle session</button>}{isAdmin && <button className="btn ghost danger" onClick={() => confirmAction('End the circle session for everyone? The group and code will remain.', () => circleAction('circles:endCircleSession', {}, 'Circle session ended. Everyone was notified.'))}>End circle session</button>}</div>}
+        {false && circleSessionState === 'active' && <div className="card start-together"><b>Circle Session is active</b><span>Finished members stay here and can encourage people still focusing.</span>{!inCircleTimer && !circleFinished && <button className="btn lime" onClick={() => startCircleSession()}>Join circle session</button>}{isAdmin && <button className="btn ghost danger" onClick={() => endCircleSessionForEveryone()}>End circle session</button>}</div>}
         {s.joined && !inSessionView && (
           <section id="circle-personal-setup" className="card circle-personal-setup" aria-label="Your circle session setup">
             <div className="circle-setup-head">
@@ -152,11 +185,11 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
                 {circlePersonal.materialChoice === 'change' && (
                   <div className="circle-change-material">
                     <label htmlFor="circle-change-material">Changed material</label>
-                    <textarea id="circle-change-material" rows="5" placeholder="Paste notes or past questions for this circle session." value={circlePersonal.materialText || ''} onChange={e => up({ circlePersonal: { ...circlePersonal, materialChoice: 'change', materialText: e.target.value, materialName: '', materialSource: 'paste' } })} />
+                    <textarea id="circle-change-material" rows="5" maxLength="60000" placeholder="Paste notes or past questions for this circle session." value={circlePersonal.materialText || ''} onChange={e => up({ circlePersonal: { ...circlePersonal, materialChoice: 'change', materialText: e.target.value.slice(0, 60000), materialName: '', materialSource: 'paste' } })} />
                     <label className="file-btn">Upload PDF / DOCX / TXT
                       <input type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden onChange={e => { handleCircleMaterialFile(e.target.files?.[0]); e.target.value = ''; }} />
                     </label>
-                    <p className="muted small">Changed material stays on this device. It is not shared with the circle.</p>
+                    <p className="muted small">{String(circlePersonal.materialText || '').length.toLocaleString()}/60,000 characters. Changed material stays on this device. It is not shared with the circle.</p>
                   </div>
                 )}
                 <label className="ai-consent circle-ai-consent">
@@ -187,7 +220,8 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
               {inCircleTimer && timer?.pausedLeft == null && <button className="btn circle-dark-btn" onClick={() => setTimer({ ...timer, pausedLeft: rem })}>Pause</button>}
               {inCircleTimer && timer?.pausedLeft != null && timer.pausedLeft > 0 && <button className="btn lime" onClick={() => setTimer({ ...timer, endsAt: Date.now() + timer.pausedLeft * 1000, pausedLeft: null })}>Resume</button>}
               {inCircleTimer && !circleTimeUpPrompt && <button className="btn circle-finish-btn" disabled={completingSession} onClick={() => completeSession()}>{completingSession ? 'Saving session…' : circleTimeUpPrompt ? 'Finish now' : 'Finish circle session'}</button>}
-              {isAdmin && <button className="btn circle-dark-btn danger" onClick={() => confirmAction('End the circle session for everyone? The group and code will remain.', () => circleAction('circles:endCircleSession', {}, 'Circle session ended. Everyone was notified.'))}>End for everyone</button>}
+              {isAdmin && <button className="btn circle-dark-btn danger" disabled={actionBusy === 'end-circle'} onClick={() => endCircleSessionForEveryone()}>{actionBusy === 'end-circle' ? 'Ending…' : 'End for everyone'}</button>}
+              <button className="btn circle-dark-btn danger" onClick={() => leaveCircle()}>Leave circle</button>
             </div>
 
             {circleTimeUpPrompt && (
@@ -243,6 +277,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
                   <div className="kicker">Weak parts starter</div>
                   <p className="session-explain">{explain || (explainLoading ? 'Loading your weak parts starter…' : circleMaterial.ready ? 'Your starter is being made from the chosen material.' : circleMaterial.message)}</p>
                   {explainMode && <span className="pill">{explainMode}</span>}
+                  {!explain && explainMode && !explainLoading && <button type="button" className="btn ghost" onClick={retryExplain}>Try again</button>}
                 </div>
               </article>
 
@@ -254,7 +289,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
                   <div className="practice-options">{question.options.map((o, i) => (
                     <button key={i} disabled={!inCircleTimer} className={`opt ${picked != null && i === question.answer ? 'right' : picked === i ? 'wrong' : ''}`} onClick={() => answer(i)}>{o}</button>
                   ))}</div>
-                  {picked != null && <><p role="status">{picked === question.answer ? 'Correct. ' : 'Not quite. '}{question.why}</p><button className="btn" onClick={() => nextQuestion(difficulty, answered)}>Next question</button></>}
+                  {picked != null && <><p role="status">{picked === question.answer ? 'Correct. ' : 'Not quite. '}{question.why}</p><button className="btn" disabled={aiBusy === 'practice'} onClick={() => nextQuestion(difficulty, answered)}>{aiBusy === 'practice' ? 'Making next question…' : 'Next question'}</button></>}
                   <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
                   {questionMode && <span className="pill">{aiBusy === 'practice' ? 'Making next question…' : questionMode}</span>}
                 </> : aiBusy === 'practice'
@@ -287,15 +322,17 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
                     <div className="circle-live-member" key={m.id}>
                       <span className="avatar">{m.name[0]}</span>
                       <div><b>{m.name}</b><small>{m.status} · {m.progress}%{m.setup?.minutes ? ` · ${m.setup.minutes} min` : ''}{m.setup?.materialChoice ? ` · ${m.setup.materialChoice} material` : ''}</small><i><em style={{ width: `${m.progress}%` }} /></i></div>
-                      {s.joined && !m.name.includes('(you)') && <div className="circle-live-actions">
+                      {s.joined && !m.isSelf && <div className="circle-live-actions">
                         <button className="btn ghost small-btn" onClick={() => sendToMember(m, 'encourage')}>Encourage</button>
                         <button className="btn ghost small-btn" onClick={() => sendToMember(m, 'nudge')}>Nudge</button>
+                        <button className="btn ghost small-btn" onClick={() => reportMember(m)}>Report</button>
+                        <button className="btn ghost small-btn" onClick={() => blockMember(m, true)}>Block</button>
                       </div>}
                     </div>
                   ))}
                 </div>
                 <label htmlFor="circle-session-message">Message everyone</label>
-                <input id="circle-session-message" placeholder="Still with us? Two minutes to the break." value={msgText} onChange={e => setMsgText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && msgText.trim()) sendChat(); }} />
+                <input id="circle-session-message" placeholder="Still with us? Two minutes to the break." maxLength="500" value={msgText} onChange={e => setMsgText(e.target.value.slice(0, 500))} onKeyDown={e => { if (e.key === 'Enter' && msgText.trim()) sendChat(); }} />
                 <button className="btn" disabled={!msgText.trim()} onClick={sendChat}>Send to circle</button>
                 <div className="circle-live-feed">
                   {recentMessages.slice(0, 3).map(m => <div className="msg" key={m.id}><b>{m.from}</b><br />{m.text}</div>)}
@@ -323,15 +360,15 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
             </> : <>
               <h2>No circle yet</h2>
               <p className="muted">Create one and invite classmates, or join with their code.</p>
-              <label htmlFor="circle-name">Circle name optional</label><input id="circle-name" placeholder="Type a circle name" value={s.circleName||''} onChange={e=>up({circleName:e.target.value})} />
+              <label htmlFor="circle-name">Circle name optional</label><input id="circle-name" maxLength="80" placeholder="Type a circle name" value={s.circleName||''} onChange={e=>up({circleName:e.target.value.slice(0, 80)})} />
               <label htmlFor="circle-capacity">Capacity</label><input id="circle-capacity" type="number" min="2" max="50" value={s.circleCapacity||12} onChange={e=>up({circleCapacity:Number(e.target.value)})} />
-              <button className="btn lime" onClick={createCircle}>Create a circle</button>
+              <button className="btn lime" disabled={actionBusy === 'create-circle'} onClick={createCircle}>{actionBusy === 'create-circle' ? 'Creating…' : 'Create a circle'}</button>
               <label htmlFor="circle-room-code">Join with room code</label>
-              <input id="circle-room-code" autoComplete="off" placeholder="e.g. K7QX2M" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())} />
-              <button className="btn" disabled={!joinCode.trim()} onClick={() => joinCircle()}>Join circle</button>
+              <input id="circle-room-code" autoComplete="off" maxLength="6" placeholder="e.g. K7QX2M" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))} />
+              <button className="btn" disabled={!joinCode.trim() || actionBusy === 'join-circle'} onClick={() => joinCircle()}>{actionBusy === 'join-circle' ? 'Joining…' : 'Join circle'}</button>
             </>}
             <label htmlFor="circle-checkin">Check-in message</label>
-            <input id="circle-checkin" placeholder="In. Phone on silent, 25 minutes." value={s.checkin} onChange={e => up({ checkin: e.target.value })} />
+            <input id="circle-checkin" maxLength="180" placeholder="In. Phone on silent, 25 minutes." value={s.checkin} onChange={e => up({ checkin: e.target.value.slice(0, 180) })} /><p className="muted small">{String(s.checkin || '').length}/180</p>
           </div>
 
           <div className="card circle-members-card">
@@ -346,17 +383,28 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
                   <div className="small muted"><span className={`dot ${m.online ? '' : 'off'}`} />{m.status} · {m.topic}{m.lastSeenAt ? ` · last active ${new Date(m.lastSeenAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}` : ''}</div>
                   {m.checkin && <div className="small">“{m.checkin}”</div>}
                   <div className="bar limebar"><i style={{ width: `${m.progress}%` }} /></div>
-                  <div className="small muted">{m.progress}% through session · {m.online ? ((m.status==='studying'||m.status==='focusing')?'Focusing now':m.progress>=100?'Finished':'Here, ready') : 'Offline'}</div>{s.joined && !m.name.includes('(you)') && <div className="encourage-row">
+                  <div className="small muted">{m.progress}% through session · {m.online ? ((m.status==='studying'||m.status==='focusing')?'Focusing now':m.progress>=100?'Finished':'Here, ready') : 'Offline'}</div>{s.joined && !m.isSelf && <div className="encourage-row">
                   <button className="btn ghost small-btn" onClick={()=>sendToMember(m,'encourage')}>Encourage</button>
                   <button className="btn ghost small-btn" onClick={()=>sendToMember(m,'nudge')}>Nudge</button>
                   {isAdmin && <><button className="btn ghost small-btn" onClick={()=>confirmAction(`Make ${m.name} admin?`,()=>circleAction('circles:transferAdmin',{targetUserId:m.id},`${m.name} is now admin.`))}>Make admin</button><button className="btn ghost small-btn" onClick={()=>confirmAction(`Remove ${m.name} from this circle?`,()=>circleAction('circles:removeMember',{targetUserId:m.id},`${m.name} removed.`))}>Remove</button></>}
-                  <button className="btn ghost small-btn" onClick={()=>confirmAction(`Report ${m.name} to the circle admin?`,()=>circleAction('circles:reportMember',{targetUserId:m.id,reason:'Reported from circle member list'},'Report sent.'))}>Report</button>
-                  <button className="btn ghost small-btn" onClick={()=>confirmAction(`Block ${m.name}? You will not see their circle messages.`,()=>circleAction('circles:blockMember',{targetUserId:m.id,blocked:true},`${m.name} blocked.`))}>Block</button>
+                  <button className="btn ghost small-btn" onClick={()=>reportMember(m)}>Report</button>
+                  <button className="btn ghost small-btn" onClick={()=>blockMember(m, true)}>Block</button>
                 </div>}
                 </div>
               </div>
             ))}
             {s.joined && peerCount === 0 && <p className="muted small">Share code <b>{s.circleCode}</b> to invite people.</p>}
+            {(circleData?.blockedIds || []).length > 0 && (
+              <div className="blocked-members">
+                <p className="muted small">{circleData.blockedIds.length} blocked member{circleData.blockedIds.length === 1 ? '' : 's'} hidden for you.</p>
+                {circleData.blockedIds.map(id => (
+                  <button key={id} type="button" className="btn ghost small-btn"
+                    onClick={() => blockMember({ id, name: 'Blocked member' }, false)}>
+                    Unblock member
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="card circle-settings-card">
@@ -365,7 +413,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
             {s.joined && <div className="circle-settings-actions">
               {isAdmin && circleSessionState === 'idle' && <button className="btn lime circle-action-primary" onClick={()=>circleAction('circles:startTogether',{delaySeconds:10},'Countdown started. Everyone in the circle can see it.')}>Start together in 10s</button>}
               {isAdmin && circleSessionState === 'countdown' && <button className="btn ghost circle-action-primary" onClick={()=>circleAction('circles:cancelStartTogether',{},'Countdown cancelled. Your circle was notified.')}>Cancel countdown</button>}
-              {isAdmin && circleSessionState === 'active' && <button className="btn ghost danger circle-action-primary" onClick={()=>confirmAction('End the circle session for everyone? The group and code will remain.',()=>circleAction('circles:endCircleSession',{},'Circle session ended. Everyone was notified.'))}>End circle session</button>}
+              {isAdmin && circleSessionState === 'active' && <button className="btn ghost danger circle-action-primary" onClick={()=>endCircleSessionForEveryone()}>End circle session</button>}
               {!isAdmin && circleSessionState === 'idle' && <p className="muted small circle-action-primary">Waiting for the admin to start together. Set your personal time, energy, intensity and material below.</p>}
               {!isAdmin && circleSessionState === 'countdown' && <p className="muted small circle-action-primary">Admin started the countdown. Circle Session opens on this page at zero.</p>}
               {!isAdmin && circleSessionState === 'active' && <p className="muted small circle-action-primary">Circle session is active. Finish, stay, encourage, or leave when ready.</p>}
@@ -375,13 +423,13 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
             </div>}
             {(circleData?.notifications||[]).slice(0,5).map(n=><div className="msg" key={n.id}><b>{n.from}</b> {n.kind}<br/>{n.text}</div>)}
             {isAdmin && <div className="circle-admin-form">
-              <label>Circle name<input value={settings.name} onChange={e=>editSettings({name:e.target.value})} /></label>
-              <label>Course<input value={settings.course} onChange={e=>editSettings({course:e.target.value})} /></label>
-              <label>Topic<input value={settings.topic} onChange={e=>editSettings({topic:e.target.value})} /></label>
+              <label>Circle name<input maxLength="80" value={settings.name} onChange={e=>editSettings({name:e.target.value.slice(0, 80)})} /></label>
+              <label>Course<input maxLength="80" value={settings.course} onChange={e=>editSettings({course:e.target.value.slice(0, 80)})} /></label>
+              <label>Topic<input maxLength="100" value={settings.topic} onChange={e=>editSettings({topic:e.target.value.slice(0, 100)})} /></label>
               <label>Shared target minutes<input type="number" min="1" max="480" value={settings.sharedTargetMinutes} onChange={e=>editSettings({sharedTargetMinutes:Number(e.target.value)})} /></label>
               <label>Shared intensity<select value={settings.intensity} onChange={e=>editSettings({intensity:e.target.value})}><option value="gentle">Gentle</option><option value="steady">Steady</option><option value="deep">Deep</option></select><small>Shared guidance only. Each student keeps their own plan intensity.</small></label>
               <label>Capacity<input type="number" min="2" max="50" value={settings.capacity} onChange={e=>editSettings({capacity:Number(e.target.value)})} /></label>
-              <label>Pinned announcement<textarea value={settings.pinnedAnnouncement} onChange={e=>editSettings({pinnedAnnouncement:e.target.value})} /></label>
+              <label>Pinned announcement<textarea maxLength="300" value={settings.pinnedAnnouncement} onChange={e=>editSettings({pinnedAnnouncement:e.target.value.slice(0, 300)})} /></label>
               <label className="ai-consent circle-share-material">
                 <input type="checkbox" checked={shareMaterial} onChange={e=>{shareDirtyRef.current=true;setShareMaterial(e.target.checked);}} />
                 <span><b>Share my saved material with this circle.</b> Tick this one box, then press Save settings. Every member automatically receives it inside StudyPulse and can use it for Stuck help and practice. You do not send it by WhatsApp or any external app. Turning it off and saving removes the shared copy. {wordCount(s.materialText) ? `${s.materialName || 'My material'} · ${wordCount(s.materialText)} words ready.` : 'No saved material in Diagnostic yet.'}</span>
@@ -397,14 +445,14 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
                 // first tick, untick, or the replace box above. A
                 // name-only save must never reshare newer notes.
                 const sendMaterial = shareDirtyRef.current || updateSharedMaterial;
-                const args = { ...settings, ...(sendMaterial ? { shareMaterial, sharedMaterialText: shareMaterial ? s.materialText : '', sharedMaterialName: s.materialName || 'Admin material' } : {}) };
+                const args = { ...settings, sharedTargetMinutes: Math.max(1, Math.min(480, Math.round(Number(settings.sharedTargetMinutes) || 25))), capacity: Math.max(2, Math.min(50, Math.round(Number(settings.capacity) || 12))), intensity: ['gentle','steady','deep'].includes(settings.intensity) ? settings.intensity : 'steady', ...(sendMaterial ? { shareMaterial, sharedMaterialText: shareMaterial ? s.materialText : '', sharedMaterialName: s.materialName || 'Admin material' } : {}) };
                 const result = await circleAction('circles:updateCircleSettings', args, sendMaterial && shareMaterial ? 'Circle settings and shared material saved. Members were notified if the material changed.' : 'Circle settings saved.');
                 if (result) { settingsDirtyRef.current=false; shareDirtyRef.current=false; setUpdateSharedMaterial(false); settingsServerKeyRef.current=''; }
               }}>Save settings</button>
               <button className="btn ghost" onClick={()=>confirmAction('Reset invite code? Old code will stop working.',async()=>{const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';const code=Array.from({length:6},()=>chars[Math.floor(Math.random()*chars.length)]).join('');await circleAction('circles:resetCode',{newCode:code},`Invite code reset to ${code}.`);})}>Reset invite code</button>
-              <button className="btn ghost danger" onClick={()=>confirmAction('Delete this circle for everyone?',()=>circleAction('circles:deleteCircle',{},'Circle deleted.'))}>Delete circle</button></div>
+              <button className="btn ghost danger" onClick={()=>deleteCircleForEveryone()}>Delete circle</button></div>
             </div>}
-            {s.joined && <div className="circle-leave-row"><button className="btn ghost danger" onClick={()=>confirmAction('Leave this circle?',()=>circleAction('circles:leaveCircle',{},'You left the circle.'))}>Leave circle</button></div>}
+            {s.joined && <div className="circle-leave-row"><button className="btn ghost danger" onClick={()=>leaveCircle()}>Leave circle</button></div>}
           </div>
           <div className="card circle-activity-card"><div className="kicker">Activity</div><h2>What happened</h2>
             {!recentActivity.length && <p className="muted small">No activity in the last 7 days. Joins, starts, finishes, nudges and resources will appear here.</p>}
@@ -412,7 +460,7 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
               {visibleActivity.map(a=><div className="msg" key={a.id}><b>{a.from}</b> <span className="muted small">{a.kind} · {new Date(a.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</span><br/>{a.text}<div className="reaction-row">{['🔥','👏','💪'].map(e=><button key={e} aria-label={`React ${e}`} className="reaction-btn" onClick={()=>circleAction('circles:react',{targetType:'activity',targetId:a.id,emoji:e})}>{e}{(a.reactions||[]).find(r=>r.emoji===e)?.count ? <span>{(a.reactions||[]).find(r=>r.emoji===e).count}</span> : null}</button>)}</div></div>)}
             </div>
             {recentActivity.length > 3 && <button className="btn ghost feed-toggle" aria-expanded={showAllActivity} onClick={()=>setShowAllActivity(v=>!v)}>{showAllActivity ? 'Show less' : `View all ${recentActivity.length}`}</button>}
-            {archivedActivityCount > 0 && <p className="muted small archive-note">{archivedActivityCount} older {archivedActivityCount===1?'item':'items'} archived after 7 days.</p>}
+            {archivedActivityCount > 0 && <p className="muted small archive-note">Older activity is archived after 7 days.</p>}
           </div>
           <div className="card circle-messages-card">
             <div className="kicker">Check-ins</div>
@@ -422,9 +470,9 @@ export default function CirclePage({ s, up, topic, summary, peerCount, allMember
               {visibleMessages.map(m => <div className="msg" key={m.id}><b>{m.from}</b> <span className="muted small">{new Date(m.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</span><br />{m.text}</div>)}
             </div>
             {recentMessages.length > 3 && <button className="btn ghost feed-toggle" aria-expanded={showAllCheckins} onClick={()=>setShowAllCheckins(v=>!v)}>{showAllCheckins ? 'Show less' : `View all ${recentMessages.length}`}</button>}
-            {archivedMessageCount > 0 && <p className="muted small archive-note">{archivedMessageCount} older {archivedMessageCount===1?'check-in':'check-ins'} archived after 7 days.</p>}
+            {archivedMessageCount > 0 && <p className="muted small archive-note">Older check-ins are archived after 7 days.</p>}
             <label htmlFor="circle-message">Message / gentle nudge</label>
-            <input id="circle-message" placeholder="Still with us? Two minutes to the break." value={msgText} onChange={e => setMsgText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && s.joined && msgText.trim()) sendChat(); }} />
+            <input id="circle-message" placeholder="Still with us? Two minutes to the break." maxLength="500" value={msgText} onChange={e => setMsgText(e.target.value.slice(0, 500))} onKeyDown={e => { if (e.key === 'Enter' && s.joined && msgText.trim()) sendChat(); }} />
             <button className="btn" disabled={!s.joined || !msgText.trim()}
               onClick={sendChat}>Send check-in</button>
             {!s.joined && <p className="muted small">Join a circle to message.</p>}

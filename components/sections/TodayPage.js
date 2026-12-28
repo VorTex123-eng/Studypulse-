@@ -60,7 +60,7 @@ export default function TodayPage({ s, up, topic, greeting, firstName, peerCount
             <div className="summary-stats">
               <div><b>{todaySessions.length}</b><span>sessions today</span></div>
               <div><b>{todayMinutes}m</b><span>studied today</span></div>
-              <div><b>{summary.streak}</b><span>day streak</span></div>
+              <div><b>{summary.streak}</b><span>day forgiving streak</span></div>
               <div><b>{scoreAfter != null ? `${scoreAfter}%` : 'Not yet'}</b><span>latest practice</span></div>
             </div>
         </div>
@@ -96,9 +96,9 @@ export default function TodayPage({ s, up, topic, greeting, firstName, peerCount
         <div className="grid adjust-grid">
           <div className="card">
             <label htmlFor="today-course">Course</label>
-            <input id="today-course" value={s.course} onChange={e => up({ course: e.target.value })} />
+            <input id="today-course" maxLength="80" value={s.course} onChange={e => up({ course: e.target.value })} />
             <label htmlFor="today-topic">Topic focus</label>
-            <input id="today-topic" placeholder="Type your topic" value={s.topic} onChange={e => up({ topic: e.target.value, customTopic: '' })} />
+            <input id="today-topic" maxLength="100" placeholder="Type your topic" value={s.topic} onChange={e => up({ topic: e.target.value, customTopic: '' })} />
             <label htmlFor="today-style">Explanation style</label>
             <select id="today-style" value={s.style} onChange={e => up({ style: e.target.value })}>
               <option value="worked-example">Worked example</option>

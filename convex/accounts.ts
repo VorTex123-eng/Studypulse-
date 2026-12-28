@@ -57,21 +57,6 @@ function attemptKey(kind: string, value: string): string {
 }
 
 // --- Rate limiting -------------------------------------------------------
-export const attemptGate = internalMutation({
-  args: { key: v.string(), kind: v.string() },
-  handler: async (ctx: any, args: any) => {
-    const row = await ctx.db
-      .query("authAttempts")
-      .withIndex("by_key_and_kind", (q: any) => q.eq("key", args.key).eq("kind", args.kind))
-      .unique();
-    if (row?.lockedUntil && row.lockedUntil > Date.now()) {
-      const minutes = Math.max(1, Math.ceil((row.lockedUntil - Date.now()) / 60_000));
-      throw new ConvexError(`Too many attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}`);
-    }
-    return { count: row?.count ?? 0 };
-  },
-});
-
 export const recordAttempt = internalMutation({
   args: {
     key: v.string(), kind: v.string(), limit: v.number(),
@@ -100,6 +85,92 @@ export const recordAttempt = internalMutation({
     if (row) await ctx.db.patch(row._id, values);
     else await ctx.db.insert("authAttempts", values);
     return { count, locked: count >= args.limit };
+  },
+});
+
+// Atomic reservation: the attempt is counted in the same mutation
+// that checks the limit, BEFORE any PBKDF2 work in the action. A
+// parallel burst therefore cannot all pass a check-then-record gate
+// and each burn a password derivation. Reservations 1..limit may
+// proceed; the next one inside the window is refused and locks the
+// key. Success clears the row; failure keeps the reservation as the
+// counted attempt. releaseAttempt hands a reservation back when the
+// attempt never really happened (provider failure, policy rejection
+// after the password was already proven).
+export const reserveAttempt = internalMutation({
+  args: { key: v.string(), kind: v.string(), limit: v.number(), windowMs: v.number(), lockMs: v.number() },
+  handler: async (ctx: any, args: any) => {
+    const now = Date.now();
+    const row = await ctx.db
+      .query("authAttempts")
+      .withIndex("by_key_and_kind", (q: any) => q.eq("key", args.key).eq("kind", args.kind))
+      .unique();
+    if (row?.lockedUntil && row.lockedUntil > now) {
+      const minutes = Math.max(1, Math.ceil((row.lockedUntil - now) / 60_000));
+      throw new ConvexError(`Too many attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}`);
+    }
+    const inWindow = row && now - row.windowStartedAt < args.windowMs;
+    if (inWindow && row.count >= args.limit) {
+      const lockedUntil = now + args.lockMs;
+      await ctx.db.patch(row._id, { lockedUntil, updatedAt: now });
+      const minutes = Math.max(1, Math.ceil(args.lockMs / 60_000));
+      throw new ConvexError(`Too many attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}`);
+    }
+    const values = {
+      key: args.key,
+      kind: args.kind,
+      count: inWindow ? row.count + 1 : 1,
+      windowStartedAt: inWindow ? row.windowStartedAt : now,
+      lockedUntil: undefined,
+      updatedAt: now,
+    };
+    if (row) await ctx.db.patch(row._id, values);
+    else await ctx.db.insert("authAttempts", values);
+    return { count: values.count };
+  },
+});
+
+export const releaseAttempt = internalMutation({
+  args: { key: v.string(), kind: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const row = await ctx.db
+      .query("authAttempts")
+      .withIndex("by_key_and_kind", (q: any) => q.eq("key", args.key).eq("kind", args.kind))
+      .unique();
+    if (!row) return { count: 0 };
+    if (row.count <= 1) {
+      await ctx.db.delete(row._id);
+      return { count: 0 };
+    }
+    await ctx.db.patch(row._id, { count: row.count - 1, lockedUntil: undefined, updatedAt: Date.now() });
+    return { count: row.count - 1 };
+  },
+});
+
+// Daily pruning (see crons.ts): expired sessions and tokens, and
+// attempt rows nobody has touched for a week. Bounded batches so a
+// backlog drains over several runs instead of one huge transaction.
+export const pruneAuthData = internalMutation({
+  args: {},
+  handler: async (ctx: any) => {
+    const now = Date.now();
+    const weekAgo = now - 7 * 86_400_000;
+    let deleted = 0;
+    const prune = async (table: string, index: string, field: string, before: number) => {
+      const rows = await ctx.db.query(table)
+        .withIndex(index, (q: any) => q.lt(field, before))
+        .take(500);
+      for (const row of rows) {
+        if (table === "authAttempts" && row.lockedUntil && row.lockedUntil > now) continue;
+        await ctx.db.delete(row._id);
+        deleted++;
+      }
+    };
+    await prune("authSessions", "by_expiresAt", "expiresAt", now);
+    await prune("passwordResets", "by_expiresAt", "expiresAt", weekAgo);
+    await prune("emailVerifications", "by_expiresAt", "expiresAt", weekAgo);
+    await prune("authAttempts", "by_updatedAt", "updatedAt", weekAgo);
+    return { deleted };
   },
 });
 
@@ -159,7 +230,18 @@ export const createOrUpgradeAccount = internalMutation({
       .query("users")
       .withIndex("by_email", (q: any) => q.eq("email", args.email))
       .collect();
-    if (emailRows.some((row: any) => row.passwordHash)) {
+    const existingAccount = emailRows.find((row: any) => row.passwordHash);
+    if (existingAccount) {
+      // Email squatting: an unverified account created with someone
+      // else's email must not block the real owner, and must never
+      // be handed over on a bare signup either. The safe proof is
+      // mailbox control: the owner requests a password reset, the
+      // link lands in their inbox, and completing it sets their
+      // password and marks the email verified. No takeover without
+      // that proof, and no second account shadowing the address.
+      if (!existingAccount.emailVerifiedAt) {
+        throw new ConvexError("An account with this email already exists but its email is not confirmed. If this is your email, use Forgot password to prove it is yours and set a new password");
+      }
       throw new ConvexError("An account with this email already exists. Sign in instead");
     }
     const existing = await ctx.db
@@ -304,9 +386,10 @@ export const createVerificationToken = internalMutation({
         name: user.name,
       };
     }
-    for (const row of old) {
-      if (!row.usedAt) await ctx.db.patch(row._id, { usedAt: now });
-    }
+    // Older tokens stay valid until the new email is actually sent
+    // and activated. If the provider fails, the old link still works
+    // and the failed token is deleted, so the resend cooldown is not
+    // burned by an email that never went out.
     await ctx.db.insert("emailVerifications", {
       userId: user._id,
       email: args.email,
@@ -325,8 +408,30 @@ export const invalidateVerificationToken = internalMutation({
       .query("emailVerifications")
       .withIndex("by_tokenHash", (q: any) => q.eq("tokenHash", args.tokenHash))
       .unique();
-    if (row && !row.usedAt) await ctx.db.patch(row._id, { usedAt: Date.now() });
+    // Delete, not mark used: a token whose email never sent must not
+    // count as the latest send for the resend cooldown.
+    if (row && !row.usedAt) await ctx.db.delete(row._id);
     return { invalidated: Boolean(row) };
+  },
+});
+
+export const activateVerificationToken = internalMutation({
+  args: { tokenHash: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const row = await ctx.db
+      .query("emailVerifications")
+      .withIndex("by_tokenHash", (q: any) => q.eq("tokenHash", args.tokenHash))
+      .unique();
+    if (!row) return { activated: false };
+    const now = Date.now();
+    const others = await ctx.db
+      .query("emailVerifications")
+      .withIndex("by_userId", (q: any) => q.eq("userId", row.userId))
+      .collect();
+    for (const other of others) {
+      if (other._id !== row._id && !other.usedAt) await ctx.db.patch(other._id, { usedAt: now });
+    }
+    return { activated: true };
   },
 });
 
@@ -416,6 +521,7 @@ async function sendVerificationEmail(
       message: "Your account is ready, but the confirmation email could not be sent just now. Ask for a new one from Account settings.",
     };
   }
+  await ctx.runMutation(internal.accounts.activateVerificationToken, { tokenHash: tokenHashValue });
   return {
     configured: true, sent: true, alreadyVerified: false, cooldownSeconds: 0,
     message: `Confirmation email sent to ${email}. It expires in 24 hours. You can keep using StudyPulse before you confirm.`,
@@ -438,7 +544,9 @@ export const signUp = action({
     const password = cleanPassword(args.password, email, name);
     const guestId = cleanGuestId(args.guestId);
     const key = attemptKey("signup", email);
-    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "signup" });
+    await ctx.runMutation(internal.accounts.reserveAttempt, {
+      key, kind: "signup", limit: 5, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000,
+    });
     const hashed = await hashNewPassword(password);
     const sessionToken = randomHex(32);
     const sessionExpiresAt = Date.now() + SESSION_MS;
@@ -462,9 +570,7 @@ export const signUp = action({
       );
       return { ...result, sessionToken, sessionExpiresAt, verificationEmail: verificationEmailResult };
     } catch (error) {
-      await ctx.runMutation(internal.accounts.recordAttempt, {
-        key, kind: "signup", limit: 5, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000, success: false,
-      });
+      // The reservation already counted this attempt.
       throw error;
     }
   },
@@ -477,7 +583,9 @@ export const logIn = action({
     const password = String(args.password || "");
     if (!password || password.length > 128) throw new ConvexError("Email or password is incorrect");
     const key = attemptKey("login", email);
-    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "login" });
+    await ctx.runMutation(internal.accounts.reserveAttempt, {
+      key, kind: "login", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000,
+    });
     const account = await ctx.runQuery(internal.accounts.getAccountByEmail, { email });
     // Derive either way so a missing account and a wrong password take
     // similar time and return the same message.
@@ -488,9 +596,7 @@ export const logIn = action({
     );
     const ok = Boolean(account) && constantTimeEqual(candidate, account.passwordHash);
     if (!ok) {
-      await ctx.runMutation(internal.accounts.recordAttempt, {
-        key, kind: "login", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: false,
-      });
+      // The reservation already counted this attempt.
       throw new ConvexError("Email or password is incorrect");
     }
     const sessionToken = randomHex(32);
@@ -521,14 +627,14 @@ export const resendVerificationEmail = action({
       };
     }
     const key = attemptKey("verify-resend", account.email);
-    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "verify-resend" });
+    await ctx.runMutation(internal.accounts.reserveAttempt, {
+      key, kind: "verify-resend", limit: 3, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000,
+    });
     const result = await sendVerificationEmail(ctx, account.id, account.email, account.name, true);
-    if (result.sent) {
-      // Count real sends: 3 per hour, then an hour lock. Cooldown and
-      // provider failures do not burn the allowance.
-      await ctx.runMutation(internal.accounts.recordAttempt, {
-        key, kind: "verify-resend", limit: 3, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000, success: false,
-      });
+    if (!result.sent) {
+      // Cooldown, missing provider and provider failures hand the
+      // reservation back: only real sends count, 3 per hour.
+      await ctx.runMutation(internal.accounts.releaseAttempt, { key, kind: "verify-resend" });
     }
     return { ok: true, ...result };
   },
@@ -539,7 +645,9 @@ export const verifyEmail = action({
   handler: async (ctx: any, args: any) => {
     const tokenHashValue = verifyTokenHash(args.token);
     const key = attemptKey("verify-complete", tokenHashValue);
-    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "verify-complete" });
+    await ctx.runMutation(internal.accounts.reserveAttempt, {
+      key, kind: "verify-complete", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000,
+    });
     try {
       const result = await ctx.runMutation(internal.accounts.consumeVerificationToken, {
         tokenHash: tokenHashValue,
@@ -554,9 +662,6 @@ export const verifyEmail = action({
           : "Email confirmed. Thanks, your account is fully set up.",
       };
     } catch (error) {
-      await ctx.runMutation(internal.accounts.recordAttempt, {
-        key, kind: "verify-complete", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: false,
-      });
       throw error;
     }
   },
@@ -571,13 +676,9 @@ export const createResetToken = internalMutation({
       .collect();
     const account = rows.find((row: any) => row.passwordHash);
     if (!account) return { created: false, name: "" };
-    const old = await ctx.db
-      .query("passwordResets")
-      .withIndex("by_userId", (q: any) => q.eq("userId", account._id))
-      .collect();
-    for (const row of old) {
-      if (!row.usedAt) await ctx.db.patch(row._id, { usedAt: Date.now() });
-    }
+    // Older reset links stay valid until the new email is sent and
+    // activated, so a provider failure cannot strand the account
+    // with no working link.
     await ctx.db.insert("passwordResets", {
       userId: account._id,
       tokenHash: args.tokenHash,
@@ -595,8 +696,42 @@ export const invalidateResetToken = internalMutation({
       .query("passwordResets")
       .withIndex("by_tokenHash", (q: any) => q.eq("tokenHash", args.tokenHash))
       .unique();
-    if (row && !row.usedAt) await ctx.db.patch(row._id, { usedAt: Date.now() });
+    if (row && !row.usedAt) await ctx.db.delete(row._id);
     return { invalidated: Boolean(row) };
+  },
+});
+
+export const activateResetToken = internalMutation({
+  args: { tokenHash: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const row = await ctx.db
+      .query("passwordResets")
+      .withIndex("by_tokenHash", (q: any) => q.eq("tokenHash", args.tokenHash))
+      .unique();
+    if (!row) return { activated: false };
+    const now = Date.now();
+    const others = await ctx.db
+      .query("passwordResets")
+      .withIndex("by_userId", (q: any) => q.eq("userId", row.userId))
+      .collect();
+    for (const other of others) {
+      if (other._id !== row._id && !other.usedAt) await ctx.db.patch(other._id, { usedAt: now });
+    }
+    return { activated: true };
+  },
+});
+
+export const getResetAccount = internalQuery({
+  args: { tokenHash: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const row = await ctx.db
+      .query("passwordResets")
+      .withIndex("by_tokenHash", (q: any) => q.eq("tokenHash", args.tokenHash))
+      .unique();
+    if (!row || row.usedAt || row.expiresAt <= Date.now()) return null;
+    const user = await ctx.db.get(row.userId);
+    if (!user || !user.passwordHash) return null;
+    return { id: user._id, name: user.name, email: user.email };
   },
 });
 
@@ -605,20 +740,27 @@ export const requestPasswordReset = action({
   handler: async (ctx: any, args: any) => {
     const email = cleanRequiredEmail(args.email);
     const key = attemptKey("reset", email);
-    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "reset" });
-    await ctx.runMutation(internal.accounts.recordAttempt, {
-      key, kind: "reset", limit: 3, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000, success: false,
-    });
     const config = emailConfig();
     if (!config) {
       // Honest pending state: no provider is configured, so no token
-      // is created and no email was sent.
+      // is created, no email was sent, and no attempt is burned.
       return {
         ok: true,
         emailConfigured: false,
         message: "Password reset email is not set up yet, so no email was sent. Your account is unchanged.",
       };
     }
+    // One generic answer whether or not the account exists, and
+    // whether or not the provider accepted the message. It never
+    // claims an email was sent when it was not.
+    const generic = {
+      ok: true,
+      emailConfigured: true,
+      message: "If an account exists for that email, we will send a reset link. It expires in 30 minutes.",
+    };
+    await ctx.runMutation(internal.accounts.reserveAttempt, {
+      key, kind: "reset", limit: 3, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000,
+    });
     const token = randomHex(32);
     const tokenHashValue = resetTokenHash(token);
     const created = await ctx.runMutation(internal.accounts.createResetToken, {
@@ -626,24 +768,29 @@ export const requestPasswordReset = action({
       tokenHash: tokenHashValue,
       expiresAt: Date.now() + RESET_MS,
     });
-    if (created.created) {
-      const link = `${config.appUrl}/account.html?mode=reset&resetToken=${token}`;
-      try {
-        await sendEmail(config, {
-          toEmail: email,
-          toName: created.name || undefined,
-          ...passwordResetEmail(created.name, link),
-        });
-      } catch {
-        await ctx.runMutation(internal.accounts.invalidateResetToken, { tokenHash: tokenHashValue });
-        throw new ConvexError("Reset email could not be sent just now. Try again later");
-      }
+    if (!created.created) {
+      // Unknown email keeps its reservation, counting toward the
+      // rate limit the same way a real send does, so the limit
+      // itself reveals nothing.
+      return generic;
     }
-    return {
-      ok: true,
-      emailConfigured: true,
-      message: "If an account exists for that email, a reset link is on its way. It expires in 30 minutes.",
-    };
+    const link = `${config.appUrl}/account.html?mode=reset&resetToken=${token}`;
+    try {
+      await sendEmail(config, {
+        toEmail: email,
+        toName: created.name || undefined,
+        ...passwordResetEmail(created.name, link),
+      });
+    } catch {
+      // Provider failure: delete the unsent token, keep any older
+      // link valid, do not burn the rate allowance, and answer with
+      // the same generic message so existence is not revealed.
+      await ctx.runMutation(internal.accounts.invalidateResetToken, { tokenHash: tokenHashValue });
+      await ctx.runMutation(internal.accounts.releaseAttempt, { key, kind: "reset" });
+      return generic;
+    }
+    await ctx.runMutation(internal.accounts.activateResetToken, { tokenHash: tokenHashValue });
+    return generic;
   },
 });
 
@@ -668,6 +815,25 @@ export const consumeResetToken = internalMutation({
     if (!user || !user.passwordHash) throw new ConvexError("That reset link is invalid or has expired. Request a new one");
     const now = Date.now();
     await ctx.db.patch(row._id, { usedAt: now });
+    // Every other reset link dies with this one.
+    const otherResets = await ctx.db
+      .query("passwordResets")
+      .withIndex("by_userId", (q: any) => q.eq("userId", user._id))
+      .collect();
+    for (const other of otherResets) {
+      if (other._id !== row._id && !other.usedAt) await ctx.db.patch(other._id, { usedAt: now });
+    }
+    // A completed reset proves mailbox control: clear the login lock
+    // (and change-password lock) so the new password works at once
+    // instead of waiting out a lockout caused by the old one.
+    if (user.email) {
+      for (const kind of ["login", "change-password"]) {
+        const attempt = await ctx.db.query("authAttempts")
+          .withIndex("by_key_and_kind", (q: any) => q.eq("key", attemptKey(kind, user.email)).eq("kind", kind))
+          .unique();
+        if (attempt) await ctx.db.delete(attempt._id);
+      }
+    }
     await ctx.db.patch(user._id, {
       passwordHash: args.passwordHash,
       passwordSalt: args.passwordSalt,
@@ -698,10 +864,28 @@ export const consumeResetToken = internalMutation({
 export const resetPassword = action({
   args: { token: v.string(), password: v.string() },
   handler: async (ctx: any, args: any) => {
-    const password = cleanPassword(args.password);
+    // Basic policy first, then the same email/name policy as signup
+    // and change-password. A policy rejection does not consume the
+    // link, so the student can retry with a different password.
+    cleanPassword(args.password);
     const tokenHashValue = resetTokenHash(args.token);
     const key = attemptKey("reset-complete", tokenHashValue);
-    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "reset-complete" });
+    await ctx.runMutation(internal.accounts.reserveAttempt, {
+      key, kind: "reset-complete", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000,
+    });
+    const account = await ctx.runQuery(internal.accounts.getResetAccount, { tokenHash: tokenHashValue });
+    if (!account) {
+      throw new ConvexError("That reset link is invalid or has expired. Request a new one");
+    }
+    let password: string;
+    try {
+      password = cleanPassword(args.password, account.email, account.name);
+    } catch (error) {
+      // Policy rejection with a valid link hands the reservation
+      // back and leaves the link usable.
+      await ctx.runMutation(internal.accounts.releaseAttempt, { key, kind: "reset-complete" });
+      throw error;
+    }
     const hashed = await hashNewPassword(password);
     const sessionToken = randomHex(32);
     const sessionExpiresAt = Date.now() + SESSION_MS;
@@ -717,9 +901,6 @@ export const resetPassword = action({
       });
       return { ...result, sessionToken, sessionExpiresAt };
     } catch (error) {
-      await ctx.runMutation(internal.accounts.recordAttempt, {
-        key, kind: "reset-complete", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: false,
-      });
       throw error;
     }
   },
@@ -774,6 +955,15 @@ export const updatePassword = internalMutation({
         await ctx.db.patch(session._id, { revokedAt: now });
       }
     }
+    // Outstanding reset links were issued against the old password;
+    // they die when the password changes.
+    const resets = await ctx.db
+      .query("passwordResets")
+      .withIndex("by_userId", (q: any) => q.eq("userId", args.userId))
+      .collect();
+    for (const reset of resets) {
+      if (!reset.usedAt) await ctx.db.patch(reset._id, { usedAt: now });
+    }
     return { updated: true };
   },
 });
@@ -785,6 +975,12 @@ export const changePassword = action({
       sessionTokenHash: sessionTokenHash(args.sessionToken),
     });
     if (!account) throw new ConvexError("Your session has expired. Sign in again");
+    // Guessing the current password from a live session is rate
+    // limited exactly like login guessing.
+    const key = attemptKey("change-password", account.email);
+    await ctx.runMutation(internal.accounts.reserveAttempt, {
+      key, kind: "change-password", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000,
+    });
     const candidate = await derivePassword(
       String(args.currentPassword || ""),
       account.passwordSalt,
@@ -793,12 +989,26 @@ export const changePassword = action({
     if (!constantTimeEqual(candidate, account.passwordHash)) {
       throw new ConvexError("Current password is incorrect");
     }
-    const password = cleanPassword(args.newPassword, account.email, account.name);
+    let password: string;
+    try {
+      if (String(args.newPassword || "") === String(args.currentPassword || "")) {
+        throw new ConvexError("New password must be different from your current password");
+      }
+      password = cleanPassword(args.newPassword, account.email, account.name);
+    } catch (error) {
+      // Current password was proven; a policy rejection is not a
+      // guessing attempt.
+      await ctx.runMutation(internal.accounts.releaseAttempt, { key, kind: "change-password" });
+      throw error;
+    }
     const hashed = await hashNewPassword(password);
     await ctx.runMutation(internal.accounts.updatePassword, {
       userId: account.id,
       keepSessionId: account.sessionId,
       ...hashed,
+    });
+    await ctx.runMutation(internal.accounts.recordAttempt, {
+      key, kind: "change-password", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: true,
     });
     return { updated: true, message: "Password changed. Other devices were signed out." };
   },
@@ -829,8 +1039,10 @@ async function deleteCircleFully(ctx: any, circleId: string) {
   await deleteIndexed(ctx, "activity", "by_circleId_and_createdAt", "circleId", circleId);
   await deleteIndexed(ctx, "reactions", "by_circleId_and_createdAt", "circleId", circleId);
   await deleteIndexed(ctx, "reports", "by_circleId_and_createdAt", "circleId", circleId);
+  await deleteIndexed(ctx, "blocks", "by_circleId", "circleId", circleId);
   await deleteIndexed(ctx, "circleMembers", "by_circleId", "circleId", circleId);
   await deleteIndexed(ctx, "presence", "by_circleId", "circleId", circleId);
+  await deleteIndexed(ctx, "sessions", "by_circleId_and_completedAt", "circleId", circleId);
   await ctx.db.delete(circleId);
 }
 
@@ -865,7 +1077,7 @@ export const deleteAccountData = internalMutation({
           ? { sharedMaterialText: null, sharedMaterialName: null, sharedMaterialBy: null, sharedMaterialAt: null, sharedMaterialState: "off" }
           : {}),
         ...(circle.startTogetherBy === user._id
-          ? { startTogetherAt: null, startTogetherBy: null, circleSessionState: "idle" }
+          ? { startTogetherAt: null, startTogetherBy: null, circleSessionId: null, circleSessionState: "idle" }
           : {}),
         ...(circle.circleSessionEndedBy === user._id ? { circleSessionEndedBy: null } : {}),
         updatedAt: now,
@@ -875,8 +1087,17 @@ export const deleteAccountData = internalMutation({
 
     // Any other circle still pointing at this account for shared
     // material or a countdown loses that reference, nothing else.
-    const allCircles = await ctx.db.query("circles").collect();
-    for (const circle of allCircles) {
+    // Indexed lookups only: deletion never scans every circle.
+    const referencing = new Map<string, any>();
+    for (const [index, field] of [
+      ["by_sharedMaterialBy", "sharedMaterialBy"],
+      ["by_startTogetherBy", "startTogetherBy"],
+      ["by_circleSessionEndedBy", "circleSessionEndedBy"],
+    ] as const) {
+      const rows = await ctx.db.query("circles").withIndex(index, (q: any) => q.eq(field, user._id)).collect();
+      for (const row of rows) referencing.set(row._id, row);
+    }
+    for (const circle of referencing.values()) {
       if (deletedCircleIds.has(circle._id) || circle.ownerId === user._id) continue;
       const patch: any = {};
       if (circle.sharedMaterialBy === user._id) {
@@ -886,6 +1107,7 @@ export const deleteAccountData = internalMutation({
       }
       if (circle.startTogetherBy === user._id) {
         patch.startTogetherAt = null; patch.startTogetherBy = null;
+        patch.circleSessionId = null;
         patch.circleSessionState = "idle";
       }
       if (circle.circleSessionEndedBy === user._id) patch.circleSessionEndedBy = null;
@@ -902,17 +1124,22 @@ export const deleteAccountData = internalMutation({
       await ctx.db.delete(resource._id);
     }
     const ownMarks = await ctx.db.query("resourceMarks").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).collect();
+    const affectedResources = new Set<string>();
     for (const mark of ownMarks) {
       if (ownResourceIds.has(mark.resourceId)) continue;
-      if (mark.kind === "helpful") {
-        const resource = await ctx.db.get(mark.resourceId);
-        if (resource) {
-          await ctx.db.patch(resource._id, {
-            helpfulCount: Math.max(0, resource.helpfulCount - 1), updatedAt: now,
-          });
-        }
-      }
+      if (mark.kind === "helpful") affectedResources.add(mark.resourceId);
       await ctx.db.delete(mark._id);
+    }
+    // Helpful counts are rebuilt from the remaining marks, one vote
+    // per member, not decremented from a possibly stale counter.
+    for (const resourceId of affectedResources) {
+      const resource = await ctx.db.get(resourceId);
+      if (!resource) continue;
+      const remaining = await ctx.db.query("resourceMarks")
+        .withIndex("by_resourceId_and_kind", (q: any) => q.eq("resourceId", resourceId).eq("kind", "helpful"))
+        .collect();
+      const voters = new Set(remaining.map((mark: any) => mark.userId));
+      await ctx.db.patch(resource._id, { helpfulCount: voters.size, updatedAt: now });
     }
 
     // Own messages, plus reactions anyone left on them.
@@ -948,7 +1175,7 @@ export const deleteAccountData = internalMutation({
     await deleteIndexed(ctx, "passwordResets", "by_userId", "userId", user._id);
     await deleteIndexed(ctx, "emailVerifications", "by_userId", "userId", user._id);
     if (user.email) {
-      for (const kind of ["signup", "login", "reset", "verify-resend", "delete-account"]) {
+      for (const kind of ["signup", "login", "reset", "verify-resend", "delete-account", "change-password"]) {
         const key = attemptKey(kind, user.email);
         const row = await ctx.db.query("authAttempts")
           .withIndex("by_key_and_kind", (q: any) => q.eq("key", key).eq("kind", kind))
@@ -969,16 +1196,15 @@ export const deleteAccount = action({
     });
     if (!account) throw new ConvexError("Your session has expired. Sign in again");
     const key = attemptKey("delete-account", account.email);
-    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "delete-account" });
+    await ctx.runMutation(internal.accounts.reserveAttempt, {
+      key, kind: "delete-account", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000,
+    });
     const candidate = await derivePassword(
       String(args.password || ""),
       account.passwordSalt,
       account.passwordIterations,
     );
     if (!constantTimeEqual(candidate, account.passwordHash)) {
-      await ctx.runMutation(internal.accounts.recordAttempt, {
-        key, kind: "delete-account", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: false,
-      });
       throw new ConvexError("Password is incorrect. Your account was not deleted");
     }
     await ctx.runMutation(internal.accounts.recordAttempt, {

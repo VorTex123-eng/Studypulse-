@@ -18,7 +18,7 @@ export default function ProgressPage({ s, topic, summary, scoreAfter, dailyProgr
             <h1>Progress</h1>
             <p className="page-purpose">Progress that respects the human. Only finished sessions count here, and recovery is not treated as failure.</p>
             <div className="progress-headline">
-              {summary.sessions === 0 ? <>Your first<br />finish starts here.</> : <>{summary.sessions} session{summary.sessions === 1 ? '' : 's'}.<br />{summary.streak}-day streak.</>}
+              {summary.sessions === 0 ? <>Your first<br />finish starts here.</> : <>{summary.sessions} session{summary.sessions === 1 ? '' : 's'}.<br />{summary.streak}-day forgiving streak.</>}
             </div>
             <p className="progress-hero-note">{summary.sessions === 0 ? 'No sessions yet. Finish one session and your progress will show here.' : 'Small sessions. Real people. Steady progress.'}</p>
           </div>
@@ -47,13 +47,13 @@ export default function ProgressPage({ s, topic, summary, scoreAfter, dailyProgr
 
       <section className="page-section progress-content">
         <div className="progress-categories">
-          <article className="card"><div className="kicker">Consistency</div><h2>{summary.minutes}m total</h2><p className="muted">{summary.sessions} finished session{summary.sessions===1?'':'s'} · {summary.streak}-day streak</p></article>
+          <article className="card"><div className="kicker">Consistency</div><h2>{summary.minutes}m total</h2><p className="muted">{summary.sessions} finished session{summary.sessions===1?'':'s'} · {summary.streak}-day forgiving streak. One missed day does not break it.</p></article>
           <article className="card"><div className="kicker">Academic</div><h2>{summary.answered ? `${Math.round((summary.correct/summary.answered)*100)}% accuracy` : 'Not measured yet'}</h2><p className="muted">{summary.correct}/{summary.answered} practice correct{closure!=null?` · ${closure}% gap closure`:''}</p></article>
           <article className="card"><div className="kicker">Wellbeing</div><h2>{chartData.length ? `${(chartData.reduce((a,d)=>a+d.energy,0)/chartData.length).toFixed(1)}/5 energy` : 'Not measured yet'}</h2><p className="muted">{chartData.length ? `${(chartData.reduce((a,d)=>a+d.stress,0)/chartData.length).toFixed(1)}/5 average stress across active days` : 'Energy and stress appear after a finished session.'}</p></article>
         </div>
         <div className="progress-stat-grid">
           <div className="card progress-stat featured"><div className="big">{summary.sessions}</div><p>Sessions completed</p></div>
-          <div className="card progress-stat"><div className="big">{summary.streak}</div><p>Day streak with your circle</p></div>
+          <div className="card progress-stat"><div className="big">{summary.streak}</div><p>Day forgiving streak</p></div>
           <div className="card progress-stat">
             <div className="big">{closure != null ? `${closure}%` : 'Not yet'}</div>
             <p>Gap closure{closure != null ? ` (${s.scoreBefore}% at first, ${scoreAfter}% latest)` : '. Finish a session to measure it.'}</p>
@@ -89,7 +89,7 @@ export default function ProgressPage({ s, topic, summary, scoreAfter, dailyProgr
               <div className="empty-mini"><b>Nothing finished yet.</b><span>Your completed sessions will line up here.</span></div>
             ) : (
               <div className="progress-timeline">
-                {[...s.sessionsList].reverse().map(x => (
+                {[...s.sessionsList].sort((a, b) => (b.at || 0) - (a.at || 0)).map(x => (
                   <article className="history-item" key={x.id}>
                     <span className="history-dot" aria-hidden="true" />
                     <div>

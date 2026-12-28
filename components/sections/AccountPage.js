@@ -19,9 +19,11 @@ export default function AccountPage({
     ? 'verify'
     : accountPanelProps.resetToken
       ? 'reset'
-      : profile?.account
-        ? 'settings'
-        : accountPanelProps.initialMode;
+      : ['create', 'login', 'forgot', 'settings'].includes(accountRoute?.mode)
+        ? (accountRoute.mode === 'settings' && !profile?.account ? 'login' : accountRoute.mode)
+        : profile?.account
+          ? 'settings'
+          : accountPanelProps.initialMode;
   const isUpgrade = Boolean(profile && !profile.account);
   const heading = mode === 'settings'
     ? 'Account settings'
@@ -47,12 +49,9 @@ export default function AccountPage({
         : isUpgrade
           ? 'Your diagnostic, material, circle and progress stay exactly as they are. They just gain a password and follow you to another phone.'
           : 'Your diagnostic, circle and progress will follow you to another phone. Guest mode still works if you are only looking.';
-  const backHref = accountRoute?.next || (profile ? '/today.html' : '/index.html');
-  const backLabel = accountRoute?.join
-    ? 'Back to your circle invite'
-    : profile
-      ? 'Back to StudyPulse'
-      : 'Back to StudyPulse home';
+  // Signed out, "back" goes home, never into the invite guard loop.
+  const backHref = profile ? (accountRoute?.next || '/today.html') : '/index.html';
+  const backLabel = profile ? 'Back to StudyPulse' : 'Back to StudyPulse home';
 
   return (
     <main className="wrap account-wrap">
@@ -80,7 +79,7 @@ export default function AccountPage({
           )}
         </section>
         <section className="card account-page-card" aria-label="Account form">
-          <AccountPanel onGuest={profile ? undefined : signInGuest} {...accountPanelProps} />
+          <AccountPanel onGuest={profile?.account ? undefined : signInGuest} {...accountPanelProps} />
         </section>
       </div>
       <footer>StudyPulse · Study alone is easy to quit. Finish in a circle.</footer>

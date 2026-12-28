@@ -3,13 +3,32 @@ import { mutation } from "./_generated/server";
 import { guestAuthArgs, requireMembership, requireUser } from "./lib/auth";
 import { cleanCode, cleanLongText, cleanText } from "./lib/validation";
 import { resourceKind } from "./schema";
-import { addActivity } from "./circles";
+import { addActivity, circleByCode, isBlockedInCircle } from "./circles";
 
+// Board posts follow the same code rules as the rest of the circle:
+// the previous code still works for existing members after a reset,
+// archived circles are gone, and code collisions resolve to the
+// active circle instead of crashing on a duplicate.
 async function circleForMember(ctx: any, code: string, userId: string) {
-  const circle = await ctx.db.query("circles").withIndex("by_code", (q: any) => q.eq("code", cleanCode(code))).unique();
-  if (!circle || circle.archivedAt) throw new ConvexError("Circle code was not found");
+  const circle = await circleByCode(ctx, cleanCode(code));
   await requireMembership(ctx, circle._id, userId);
   return circle;
+}
+
+// Helpful count is always derived from the marks, one vote per
+// member. Duplicate mark rows are removed as they are found, so the
+// stored counter can be repaired from the marks at any time.
+async function helpfulState(ctx: any, resourceId: string, userId: string) {
+  const marks = await ctx.db
+    .query("resourceMarks")
+    .withIndex("by_resourceId_and_kind", (q: any) => q.eq("resourceId", resourceId).eq("kind", "helpful"))
+    .collect();
+  const voters = new Set<string>();
+  for (const mark of marks) {
+    if (voters.has(mark.userId)) await ctx.db.delete(mark._id);
+    else voters.add(mark.userId);
+  }
+  return { count: voters.size, mine: voters.has(userId) };
 }
 
 export const addResource = mutation({
@@ -46,48 +65,89 @@ export const addResource = mutation({
       createdAt: now,
       updatedAt: now,
     });
-    if(circle)await addActivity(ctx,circle._id,user._id,"resource",`added ${title}`); return { id, createdAt: now };
+    if (circle) await addActivity(ctx, circle._id, user._id, "resource", `added ${title}`);
+    return { id, createdAt: now };
   },
 });
 
+// Marking takes an explicit desired state when the client sends one,
+// so a queued retry lands on the same state instead of toggling
+// twice. Without `desired` the old toggle behaviour is kept for
+// clients that have not updated yet.
+// - helpful: never on your own post.
+// - resolved: only the post owner or the circle admin decides.
 export const markResource = mutation({
   args: {
     ...guestAuthArgs,
     resourceId: v.id("resources"),
     kind: v.union(v.literal("helpful"), v.literal("resolved")),
+    desired: v.optional(v.boolean()),
   },
   handler: async (ctx: any, args: any) => {
     const user = await requireUser(ctx, args);
     const resource = await ctx.db.get(args.resourceId);
     if (!resource) throw new ConvexError("Resource was not found");
-    if (resource.circleId) await requireMembership(ctx, resource.circleId, user._id);
-    else if (resource.ownerId !== user._id) throw new ConvexError("You cannot change this resource");
-
-    const existing = await ctx.db
+    let membership: any = null;
+    let circle: any = null;
+    if (resource.circleId) {
+      circle = await ctx.db.get(resource.circleId);
+      if (!circle || circle.archivedAt) throw new ConvexError("Resource was not found");
+      membership = await requireMembership(ctx, resource.circleId, user._id);
+    } else if (resource.ownerId !== user._id) {
+      throw new ConvexError("You cannot change this resource");
+    }
+    // A blocked owner's post is hidden from the board; marking it
+    // directly by id does not bypass the block.
+    if (circle && resource.ownerId !== user._id
+      && await isBlockedInCircle(ctx, user._id, resource.ownerId, circle._id)) {
+      throw new ConvexError("Resource was not found");
+    }
+    const now = Date.now();
+    const myMarks = await ctx.db
       .query("resourceMarks")
       .withIndex("by_resourceId_and_userId_and_kind", (q: any) =>
         q.eq("resourceId", resource._id).eq("userId", user._id).eq("kind", args.kind))
-      .unique();
-    const now = Date.now();
+      .collect();
+
     if (args.kind === "helpful") {
-      if (existing) {
-        await ctx.db.delete(existing._id);
-        const helpfulCount = Math.max(0, resource.helpfulCount - 1);
-        await ctx.db.patch(resource._id, { helpfulCount, updatedAt: now });
-        return { helpful: false, helpfulCount, resolved: resource.resolved };
+      const before = await helpfulState(ctx, resource._id, user._id);
+      const desired = args.desired ?? !before.mine;
+      if (desired && resource.ownerId === user._id) {
+        throw new ConvexError("You cannot mark your own post helpful");
       }
-      await ctx.db.insert("resourceMarks", { resourceId: resource._id, userId: user._id, kind: "helpful", createdAt: now });
-      const helpfulCount = resource.helpfulCount + 1;
-      await ctx.db.patch(resource._id, { helpfulCount, updatedAt: now });
-      return { helpful: true, helpfulCount, resolved: resource.resolved };
+      if (desired && !before.mine) {
+        await ctx.db.insert("resourceMarks", { resourceId: resource._id, userId: user._id, kind: "helpful", createdAt: now });
+      }
+      if (!desired) {
+        for (const mark of myMarks) await ctx.db.delete(mark._id);
+      }
+      const after = await helpfulState(ctx, resource._id, user._id);
+      await ctx.db.patch(resource._id, { helpfulCount: after.count, updatedAt: now });
+      return { helpful: after.mine, helpfulCount: after.count, resolved: resource.resolved };
     }
 
-    const resolved = !resource.resolved;
-    if (resolved && !existing) {
-      await ctx.db.insert("resourceMarks", { resourceId: resource._id, userId: user._id, kind: "resolved", createdAt: now });
+    const isAdmin = Boolean(circle) && (circle.ownerId === user._id || membership?.role === "owner");
+    if (resource.ownerId !== user._id && !isAdmin) {
+      throw new ConvexError("Only the post owner or the circle admin can resolve this");
     }
-    if (!resolved && existing) await ctx.db.delete(existing._id);
-    await ctx.db.patch(resource._id, { resolved, updatedAt: now });
-    return { helpful: false, helpfulCount: resource.helpfulCount, resolved };
+    const desired = args.desired ?? !resource.resolved;
+    if (desired) {
+      if (!myMarks.length) {
+        await ctx.db.insert("resourceMarks", { resourceId: resource._id, userId: user._id, kind: "resolved", createdAt: now });
+      } else {
+        for (const mark of myMarks.slice(1)) await ctx.db.delete(mark._id);
+      }
+    } else {
+      // Unresolving clears every resolved mark, so no stale mark can
+      // disagree with the explicit state.
+      const resolvedMarks = await ctx.db
+        .query("resourceMarks")
+        .withIndex("by_resourceId_and_kind", (q: any) => q.eq("resourceId", resource._id).eq("kind", "resolved"))
+        .collect();
+      for (const mark of resolvedMarks) await ctx.db.delete(mark._id);
+    }
+    const helpful = await helpfulState(ctx, resource._id, user._id);
+    await ctx.db.patch(resource._id, { resolved: desired, helpfulCount: helpful.count, updatedAt: now });
+    return { helpful: helpful.mine, helpfulCount: helpful.count, resolved: desired };
   },
 });

@@ -101,7 +101,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.floating-cta')?.textContent.includes('Start'));
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('studypulse-v2')));
   check('save sets onboarded plan override signature', stored.onboarded === true
-    && stored.plan.intensity === 'deep' && Boolean(stored.diagnosticSavedSignature)
+    && stored.plan.intensity === 'standard' && stored.plan.why.some(x => x.includes('Deep is not safe')) && Boolean(stored.diagnosticSavedSignature)
     && stored.diagReport.score === 70);
   check('floating CTA becomes Start session', (await page.locator('.floating-cta').innerText()).includes('Start'));
   await page.locator('#diagnostic-save').scrollIntoViewIfNeeded();
@@ -114,8 +114,8 @@ try {
   await page.waitForFunction(() => document.body.textContent.includes('Which pair are isotopes?'), null, { timeout: 10000 });
   const sessionBody = await page.locator('body').innerText();
   check('session recognises saved diagnostic', !sessionBody.includes('Add your materials.')
-    && sessionBody.includes('From your saved material')
-    && sessionBody.includes('Question ready. Start the session to answer it.'));
+    && sessionBody.includes('AI explanation from your material')
+    && sessionBody.includes('Question ready'));
   await page.locator('.explain-card').scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${out}/session-ready-mobile.png` });
@@ -123,6 +123,8 @@ try {
   // Start from floating CTA, practice becomes answerable.
   await page.locator('.floating-cta').click();
   await page.waitForTimeout(1400);
+  await page.locator('.practice-card .session-step-head').click();
+  await page.waitForTimeout(500);
   check('start keeps practice question', (await page.locator('body').innerText()).includes('Which pair are isotopes?'));
   await page.locator('.practice-card .opt').first().click();
   await page.waitForFunction(() => document.body.textContent.includes('Correct.'));

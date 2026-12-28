@@ -29,7 +29,7 @@ const state = {
     { id: 'ada', name: 'Ada', role: 'owner', isAdmin: true, muted: false, joinedAt: Date.now(), status: 'ready', topic: 'Atomic Theory', progress: 0, checkin: '', lastSeenAt: Date.now(), setup: { minutes: 40, energy: 5, intensity: 'deep', materialChoice: 'mine', updatedAt: Date.now() } },
     { id: 'tunde', name: 'Tunde', role: 'member', isAdmin: false, muted: false, joinedAt: Date.now(), status: 'ready', topic: 'Atomic Theory', progress: 0, checkin: '', lastSeenAt: Date.now(), setup: { minutes: 15, energy: 2, intensity: 'gentle', materialChoice: 'mine', updatedAt: Date.now() } },
   ],
-  messages: [], activity: [], notifications: { ada: [], tunde: [] },
+  messages: [], activity: [], notifications: { ada: [], tunde: [] }, blocked: { ada: [], tunde: [] }, reports: [],
 };
 let noteId = 0;
 function notify(from, kind, text) {
@@ -47,7 +47,7 @@ function circleData(userId) {
     me: { id: userId, isAdmin: userId === 'ada', muted: false, setup: state.members.find(m=>m.id===userId)?.setup || null }, deleted: state.deleted && userId !== 'ada',
     members: state.members.map(m => ({ ...m, lastSeenAt: Date.now() })),
     messages: [...state.messages], resources: [], activity: [...state.activity],
-    notifications: [...state.notifications[userId]], reactionCounts: [], blockedIds: [],
+    notifications: [...state.notifications[userId]], reactionCounts: [], blockedIds: [...state.blocked[userId]],
   };
 }
 const sockets = new Set();
@@ -187,6 +187,14 @@ async function mockSocket(ws, fixedUser) {
       notify(userId, 'circle-deleted', 'Ada deleted this circle.');
       state.deleted = true; state.members = state.members.filter(m=>m.id===userId);
       result = { deleted: true }; changed = true;
+    } else if (path.includes('reportMember')) {
+      state.reports.push({ from: userId, target: args.targetUserId, reason: args.reason });
+      result = { reported: true };
+    } else if (path.includes('blockMember')) {
+      state.blocked[userId] = args.blocked
+        ? [...new Set([...state.blocked[userId], args.targetUserId])]
+        : state.blocked[userId].filter(id => id !== args.targetUserId);
+      result = { blocked: args.blocked }; changed = true;
     } else if (path.includes('markNotification')) {
       for (const list of Object.values(state.notifications)) list.forEach(n => { n.readAt = Date.now(); });
       result = { read: true, count: 1 };
@@ -266,6 +274,16 @@ try {
   await ada.waitForTimeout(500);
   check('personal setup syncs without changing admin setup', state.members.find(m=>m.id==='tunde').setup.materialChoice === 'admin'
     && state.members.find(m=>m.id==='ada').setup.minutes === 40);
+  await tunde.getByRole('button', { name: 'Report' }).first().click();
+  await tunde.getByText(/Report saved for review/).waitFor({ timeout: 10000 });
+  check('report honest: saved, admin not notified in app', state.reports.length === 1
+    && !(await tunde.textContent('body')).includes('Report sent'));
+  await tunde.getByRole('button', { name: 'Block' }).first().click();
+  await tunde.getByRole('button', { name: 'Unblock member' }).waitFor({ timeout: 10000 });
+  check('block hides and offers unblock', state.blocked.tunde.includes('ada'));
+  await tunde.getByRole('button', { name: 'Unblock member' }).click();
+  await tunde.waitForTimeout(600);
+  check('unblock restores member', state.blocked.tunde.length === 0);
   await ada.locator('#circle-personal-setup').scrollIntoViewIfNeeded(); await tunde.locator('#circle-personal-setup').scrollIntoViewIfNeeded(); await ada.waitForTimeout(400); await tunde.waitForTimeout(400);
   await ada.screenshot({ path: `${out}/setup-admin-mobile.png` });
   await tunde.screenshot({ path: `${out}/setup-member-mobile.png` });
@@ -297,7 +315,13 @@ try {
   const adaBody = await ada.textContent('body');
   const tundeBody = await tunde.textContent('body');
   check('circle workspace has read practice reflect live circle', ['Read the chosen material','Prove it to yourself','Leave a trail','Presence, nudges and check-ins'].every(x => tundeBody.includes(x)));
-  check('personal timers differ', /39:5\d|40:00/.test(adaBody) && /14:5\d|15:00/.test(tundeBody));
+  // Personal setup wins over the solo plan: Ada seeded plan 10 with
+  // circle setup 40 (no minutesChosen flag, like older state), Tunde
+  // plan 20 with setup 15. Timers must read 39/40 vs 14/15 minutes.
+  const adaTimer = (await ada.locator('.circle-session-timer b').innerText()).trim();
+  const tundeTimer = (await tunde.locator('.circle-session-timer b').innerText()).trim();
+  check(`personal timers differ: admin ${adaTimer} (39/40), member ${tundeTimer} (14/15)`,
+    /^(39|40):\d\d$/.test(adaTimer) && /^(14|15):\d\d$/.test(tundeTimer));
   check('member uses admin material label', tundeBody.includes('Periodicity notes'));
   await tunde.getByLabel(/Stuck\? Type/).fill('Why does radius fall across a period?');
   await tunde.getByRole('button', { name: 'Explain this' }).click();
@@ -368,6 +392,13 @@ try {
   console.log(`Circle session drive: ${checks.filter(([, ok]) => ok).length}/${checks.length} pass`);
   await adaContext.close();
   await tundeContext.close();
+} catch (error) {
+  try {
+    console.log('ADA BODY:', (await ada.textContent('body')).slice(0, 2000));
+    console.log('TUNDE BODY:', (await tunde.textContent('body')).slice(0, 2000));
+    console.log('ERRORS:', errors.join('\n'));
+  } catch {}
+  throw error;
 } finally {
   await browser.close();
   srv.kill();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { backendUnavailable, cleanBackendError, convexConfig, getGuestIdentity, isStaleCircleError } from '../lib/backend.js';
+import { backendUnavailable, cleanBackendError, convexConfig, getGuestIdentity, isStaleCircleError, storedCredential } from '../lib/backend.js';
 
 test('Convex stays disabled without flag and valid URL', () => {
   assert.equal(convexConfig({}).enabled, false);
@@ -47,4 +47,25 @@ test('raw Convex errors are cleaned and stale circle errors are detected', () =>
   assert.equal(isStaleCircleError(raw), true);
   assert.equal(cleanBackendError(raw), 'That circle is no longer active for this account. Join again with a current code.');
   assert.equal(cleanBackendError(new Error('ConvexError: Only the circle admin can do that')), 'Only the circle admin can do that');
+});
+
+test('storedCredential reads session first, then guest, and never creates one', () => {
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) || null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+  assert.equal(storedCredential(storage), null);
+  assert.equal(values.size, 0, 'reading a credential must not create an identity');
+  values.set('studypulse-guest-identity-v1', JSON.stringify({ guestId: 'guest_123', guestToken: 'tok' }));
+  assert.deepEqual(storedCredential(storage), { guestId: 'guest_123', guestToken: 'tok' });
+  values.set('studypulse-account-session-v1', JSON.stringify({
+    token: 'session-token', expiresAt: Date.now() + 60000, email: 'a@example.com', name: 'Ada',
+  }));
+  assert.deepEqual(storedCredential(storage), { sessionToken: 'session-token' });
+  // Expired session falls back to the guest identity.
+  values.set('studypulse-account-session-v1', JSON.stringify({ token: 'old', expiresAt: Date.now() - 1 }));
+  assert.deepEqual(storedCredential(storage), { guestId: 'guest_123', guestToken: 'tok' });
+  assert.equal(storedCredential(null), null);
 });

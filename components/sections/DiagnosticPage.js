@@ -3,7 +3,7 @@ import { SegmentedControl, ConstraintControls, SCALE_LABELS } from '../controls.
 import MaterialField from '../MaterialField.js';
 
 // Diagnostic page. Route file: app/diagnostic/page.js
-export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, generateDiagnostic, aiBusy, aiDiagMsg, joinCode, setJoinCode, joinCircle, createCircle, matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg, diagnosticClean, startSession }) {
+export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnsweredCount, diagSubmitted, submitDiagnostic, changeDiagnosticAnswers, generateDiagnostic, aiBusy, aiDiagMsg, joinCode, setJoinCode, joinCircle, createCircle, circleMsg, actionBusy, matStats, materialMsg, setMaterialMsg, handleMaterialFile, removeMaterial, saveDiagnostic, diagnosticSaveMsg, diagnosticClean, startSession }) {
   const savedTime = s.diagnosticSavedAt ? new Date(s.diagnosticSavedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   return (
     <div className="wrap app-wrap">
@@ -19,9 +19,9 @@ export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnswer
           <div className="card diagnostic-step diagnostic-step-one"><div className="step-label">Step 1 of 4</div><h3>What are you studying?</h3>
             <div className="diagnostic-fields">
             <div className="diagnostic-field"><label htmlFor="diagnostic-course">Course</label>
-            <input id="diagnostic-course" placeholder="Type your course" value={s.course} onChange={e => up({ course: e.target.value })} /></div>
+            <input id="diagnostic-course" maxLength="80" placeholder="Type your course" value={s.course} onChange={e => up({ course: e.target.value })} /></div>
             <div className="diagnostic-field"><label htmlFor="diagnostic-topic">Topic focus</label>
-            <input id="diagnostic-topic" placeholder="Type your topic" value={s.topic} onChange={e => up({ topic: e.target.value, customTopic: '' })} /></div>
+            <input id="diagnostic-topic" maxLength="100" placeholder="Type your topic" value={s.topic} onChange={e => up({ topic: e.target.value, customTopic: '' })} /></div>
             <div className="diagnostic-field"><label htmlFor="diagnostic-style">Explanation style</label>
             <select id="diagnostic-style" value={s.style} onChange={e => up({ style: e.target.value })}>
               <option value="worked-example">Worked example</option>
@@ -30,7 +30,7 @@ export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnswer
               <option value="visual">Visual picture</option>
             </select></div>
             <div className="diagnostic-field diagnostic-field-wide"><label htmlFor="diagnostic-calendar">Calendar constraint (optional)</label>
-            <input id="diagnostic-calendar" placeholder="Lectures till 4pm" value={s.calendar} onChange={e => up({ calendar: e.target.value })} /></div>
+            <input id="diagnostic-calendar" maxLength="180" placeholder="Lectures till 4pm" value={s.calendar} onChange={e => up({ calendar: e.target.value })} /></div>
             </div>
           </div>
         <div className="card material-card diagnostic-step"><div className="step-label">Step 2 of 4</div><h3>Upload your school materials</h3>
@@ -79,15 +79,21 @@ export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnswer
                     ? <p><b>Weak parts:</b> {s.diagReport.weakTopics.join(', ')}.</p>
                     : <p><b>Weak parts:</b> none in this check.</p>}
                   {s.diagReport.strongTopics.length > 0 && <p><b>Strong parts:</b> {s.diagReport.strongTopics.join(', ')}.</p>}
-                  <p>Recommended intensity: <b>{s.diagReport.recommendation}</b>. You have the final say.</p>
+                  <p>Recommended intensity: <b>{s.diagReport.recommendation}</b>. You have the final say inside today&apos;s safety limits.</p>
                   <div className="diag-intensity" role="group" aria-label="Choose session intensity">
                     <button type="button" aria-pressed={!s.intensityChoice} className={`btn ${!s.intensityChoice ? 'lime' : 'ghost'}`}
                       onClick={() => up({ intensityChoice: '' })}>Use recommendation</button>
-                    {['gentle', 'standard', 'deep'].map(choice => (
-                      <button type="button" key={choice} aria-pressed={s.intensityChoice === choice}
+                    {['gentle', 'standard', 'deep'].map(choice => {
+                      const deepBlocked = choice === 'deep' && s.diagReport.score < 50;
+                      return (
+                      <button type="button" key={choice} disabled={deepBlocked}
+                        title={deepBlocked ? `Deep is not available at ${s.diagReport.score}% yet` : undefined}
+                        aria-pressed={s.intensityChoice === choice}
                         className={`btn ${s.intensityChoice === choice ? 'lime' : 'ghost'}`}
-                        onClick={() => up({ intensityChoice: choice })}>{choice[0].toUpperCase() + choice.slice(1)}</button>
-                    ))}
+                        onClick={() => up({ intensityChoice: choice })}>{choice[0].toUpperCase() + choice.slice(1)}{deepBlocked ? ' (locked)' : ''}</button>
+                      );
+                    })}
+                    {s.diagReport.score < 50 && <span className="muted small">Deep unlocks at 50% or more. Standard is the highest safe intensity at {s.diagReport.score}%.</span>}
                   </div>
                   <button type="button" className="btn ghost" onClick={changeDiagnosticAnswers}>Change answers</button>
                 </div>
@@ -115,7 +121,7 @@ export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnswer
             {diagnosticSaveMsg && <p className="diagnostic-save-msg" role="status">{diagnosticSaveMsg}</p>}
           </div>
           <div className="diagnostic-save-actions">
-            <button className="btn lime diagnostic-save-btn" onClick={saveDiagnostic}>Save diagnostic</button>
+            <button className="btn lime diagnostic-save-btn" disabled={actionBusy === 'save-diagnostic'} onClick={saveDiagnostic}>{actionBusy === 'save-diagnostic' ? 'Saving…' : 'Save diagnostic'}</button>
             {diagnosticClean && s.plan && (
               <button className="btn diagnostic-start-btn" onClick={() => startSession()}>Start {s.plan.minutes} min session</button>
             )}
@@ -140,15 +146,16 @@ export default function DiagnosticPage({ s, up, topic, diagQuestions, diagAnswer
             <h3>New circle</h3>
             <p>Start one for {s.course || 'your course'}, {topic || 'your topic'}. Invite classmates. The circle holds up to 12 people by default.</p>
             <p className="muted small">{s.plan ? 'Ready when you are.' : 'Save your diagnostic with a course and topic first.'}</p>
-            <button className="btn" disabled={!s.plan} onClick={createCircle}>Create my circle</button>
+            <button className="btn" disabled={!s.plan || actionBusy === 'create-circle'} onClick={createCircle}>{actionBusy === 'create-circle' ? 'Creating…' : 'Create my circle'}</button>
           </div>
           <div className="card">
             <h3>Join with a code</h3>
             <label htmlFor="diagnostic-room-code">Room code from a classmate</label>
-            <input id="diagnostic-room-code" autoComplete="off" placeholder="e.g. K7QX2M" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())} />
-            <button className="btn lime" disabled={!s.plan || !joinCode.trim()} onClick={() => joinCircle()}>Join circle</button>
+            <input id="diagnostic-room-code" autoComplete="off" maxLength="6" placeholder="e.g. K7QX2M" value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))} />
+            <button className="btn lime" disabled={!s.plan || !joinCode.trim() || actionBusy === 'join-circle'} onClick={() => joinCircle()}>{actionBusy === 'join-circle' ? 'Joining…' : 'Join circle'}</button>
           </div>
         </div>
+        {circleMsg && <p className="circle-msg" role="alert">{circleMsg}</p>}
       </section>
       <footer>StudyPulse</footer>
     </div>

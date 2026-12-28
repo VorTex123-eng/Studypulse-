@@ -1,6 +1,10 @@
 // Static export is deliberate: `npm run build` writes real connected HTML
 // files to out/ (index.html, today.html, circle.html, and so on).
 //
+// Security headers live in vercel.json, not here: Next headers() are
+// ignored for a static export, while Vercel applies vercel.json headers
+// to the exported HTML, assets and root api/ functions alike.
+//
 // NEXT_PUBLIC_ values are inlined at build time. Defaults below point the
 // frontend at the StudyPulse Convex dev deployment (public URL, not a
 // secret) so a plain `npm run build` or Vercel build enables the backend
@@ -8,6 +12,7 @@
 // win over these defaults.
 export default {
   output: 'export',
+  poweredByHeader: false,
   trailingSlash: false,
   images: { unoptimized: true },
   env: {

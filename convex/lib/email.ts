@@ -117,15 +117,25 @@ export function passwordResetEmail(name: string, link: string): Omit<EmailMessag
 
 export type FetchLike = (url: string, init: any) => Promise<{ ok: boolean; status: number }>;
 
+export const EMAIL_SEND_TIMEOUT_MS = 10_000;
+
 export async function sendEmail(
   config: EmailConfig,
   message: EmailMessage,
   fetchImpl: FetchLike = globalThis.fetch as FetchLike,
+  timeoutMs: number = EMAIL_SEND_TIMEOUT_MS,
 ): Promise<void> {
+  // A hung provider must not hang signup or reset with it. The abort
+  // signal bounds the whole request; callers treat a timeout exactly
+  // like any other provider failure (no false "sent").
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: { ok: boolean; status: number };
+  try {
   if (config.provider === "resend") {
     response = await fetchImpl("https://api.resend.com/emails", {
       method: "POST",
+      signal: controller.signal,
       headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({
         from: `${config.fromName} <${config.fromEmail}>`,
@@ -138,6 +148,7 @@ export async function sendEmail(
   } else {
     response = await fetchImpl("https://api.brevo.com/v3/smtp/email", {
       method: "POST",
+      signal: controller.signal,
       headers: { "api-key": config.apiKey, "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
         sender: { name: config.fromName, email: config.fromEmail },
@@ -147,6 +158,14 @@ export async function sendEmail(
         htmlContent: message.html,
       }),
     });
+  }
+  } catch (error: any) {
+    if (controller.signal.aborted) {
+      throw new Error("Email provider timed out");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
   if (!response.ok) {
     // Status only. Provider bodies can echo addresses or request data,

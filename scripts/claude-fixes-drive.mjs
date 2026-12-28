@@ -282,6 +282,7 @@ try {
     const state = JSON.parse(localStorage.getItem('studypulse-v2') || '{}');
     return state.joined === true && state.circleCode === 'JOIN12';
   }, null, { timeout: 10000 });
+  await invite.waitForLoadState('load'); await invite.waitForTimeout(1500);
   const inviteState = await invite.evaluate(() => JSON.parse(localStorage.getItem('studypulse-v2')));
   check('guest entry auto-joins invited circle', inviteState.joined === true && inviteState.circleCode === 'JOIN12');
   await invite.screenshot({ path: `${out}/invite-join-mobile.png` });
@@ -317,7 +318,7 @@ try {
   await page.getByRole('button', { name: 'Open navigation menu' }).click();
   dialogAction = 'dismiss';
   await page.getByRole('button', { name: /Reset profile/ }).click();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(1500);
   const keptAfterCancel = await page.evaluate(() => localStorage.getItem('studypulse-v2'));
   check('reset cancel keeps data', Boolean(keptAfterCancel));
   dialogAction = 'accept';

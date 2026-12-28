@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 // Board page. Route file: app/board/page.js
 // Visual identity: a pinned wall of resource cards, not a dashboard grid.
-export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setResKind, resTitle, setResTitle, resources, addResource, askCircle, markResource, boardMsg, summarisePitfalls, aiBusy }) {
+export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setResKind, resTitle, setResTitle, resources, addResource, askCircle, markResource, boardMsg, summarisePitfalls, aiBusy, actionBusy }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const counts = resources.reduce((acc, r) => ({ ...acc, [r.kind]: (acc[r.kind] || 0) + 1 }), {});
@@ -13,7 +13,7 @@ export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setR
   }), [resources, filter, query]);
   const marks = s.boardMarks || {};
   const contentKey = (r) => `${r.kind}|${String(r.title || '').trim().toLowerCase()}|${r.by || ''}`;
-  const toggleMark = (r, key) => { const id = r.id || r.title; const ck = contentKey(r); const current = marks[id] || marks[ck] || {}; up({ boardMarks: { ...marks, [id]: { ...current, [key]: !current[key] }, [ck]: { ...current, [key]: !current[key] } } }); markResource?.(r, key); };
+  const toggleMark = (r, key) => { const id = r.id || r.title; const ck = contentKey(r); const current = marks[id] || marks[ck] || {}; up({ boardMarks: { ...marks, [id]: { ...current, [key]: !current[key] }, [ck]: { ...current, [key]: !current[key] } } }); markResource?.(r, key, !current[key]); };
   return (
     <div className="section-page board-page">
       <header className="page-hero board-hero">
@@ -41,7 +41,7 @@ export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setR
         <div className="board-tools card">
           <div>
             <label htmlFor="board-search">Search the board</label>
-            <input id="board-search" type="search" placeholder="Search title, topic or person" value={query} onChange={e => setQuery(e.target.value)} />
+            <input id="board-search" type="search" maxLength="100" placeholder="Search title, topic or person" value={query} onChange={e => setQuery(e.target.value.slice(0, 100))} />
           </div>
           <p className="muted small" role="status">{visible.length} of {resources.length} shown{filter === 'pitfall' ? '. Common mistakes are the pitfalls your circle pinned.' : ''}</p>
           {(query || filter !== 'all') && <button type="button" className="btn ghost" onClick={() => { setQuery(''); setFilter('all'); }}>Clear search and filter</button>}
@@ -51,8 +51,8 @@ export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setR
             <div className="kicker">Add to the wall</div>
             <h2>Share one useful thing</h2>
             <label htmlFor="board-stuck">I am stuck on</label>
-            <input id="board-stuck" placeholder="The exact point where I got stuck" value={stuck} onChange={e => setStuck(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && stuck.trim()) askCircle(); }} />
-            <button type="button" className="btn ghost board-inline-btn" disabled={!stuck.trim()} onClick={askCircle}>Ask the circle</button>
+            <input id="board-stuck" maxLength="200" placeholder="The exact point where I got stuck" value={stuck} onChange={e => setStuck(e.target.value.slice(0, 200))} onKeyDown={e => { if (e.key === 'Enter' && stuck.trim()) askCircle(); }} />
+            <button type="button" className="btn ghost board-inline-btn" disabled={!stuck.trim() || actionBusy === 'ask-circle'} onClick={askCircle}>{actionBusy === 'ask-circle' ? 'Posting…' : 'Ask the circle'}</button>
             <label htmlFor="resource-kind">Add resource</label>
             <select id="resource-kind" value={resKind} onChange={e => setResKind(e.target.value)}>
               <option value="past-question">Past question</option>
@@ -60,8 +60,8 @@ export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setR
               <option value="pitfall">Common mistake</option>
             </select>
             <label htmlFor="resource-title">Resource title</label>
-            <input id="resource-title" placeholder="Title / question text" value={resTitle} onChange={e => setResTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && resTitle.trim()) addResource(); }} />
-            <button type="button" className="btn lime board-inline-btn" disabled={!resTitle.trim()} onClick={addResource}>Add to board</button>
+            <input id="resource-title" maxLength="220" placeholder="Title / question text" value={resTitle} onChange={e => setResTitle(e.target.value.slice(0, 220))} onKeyDown={e => { if (e.key === 'Enter' && resTitle.trim()) addResource(); }} />
+            <button type="button" className="btn lime board-inline-btn" disabled={!resTitle.trim() || actionBusy === 'add-resource'} onClick={addResource}>{actionBusy === 'add-resource' ? 'Adding…' : 'Add to board'}</button>
             {boardMsg && <p className="board-msg" role="status">{boardMsg}</p>}
           </aside>
           <div className="board-wall" aria-live="polite">
@@ -89,14 +89,14 @@ export default function BoardPage({ s, up, topic, stuck, setStuck, resKind, setR
             )}
             {visible.map((r, i) => {
               const id = r.id || r.title;
-              const mark = marks[id] || marks[contentKey(r)] || {};
+              const localMark = marks[id] || marks[contentKey(r)] || {}; const mark = { ...localMark, resolved: r.resolved ?? localMark.resolved };
               return (
               <article className={`resource-card kind-${r.kind} ${mark.resolved ? 'resolved' : ''}`} key={id} style={{ '--tilt': `${(i % 3) - 1}deg` }}>
                 <span className="resource-pin" aria-hidden="true" />
                 <div className="resource-card-top"><span className={`pill ${r.kind === 'stuck' ? 'lime' : ''}`}>{kindLabel[r.kind] || r.kind}</span>{r.topic && <span className="pill">{r.topic}</span>}</div>
                 <h2>{r.title}</h2><p>by {r.by || 'Circle member'}</p>
                 <div className="resource-actions">
-                  <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.helpful)} onClick={() => toggleMark(r, 'helpful')}>{mark.helpful ? 'Helpful ✓' : 'Helpful'}</button>
+                  <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.helpful)} onClick={() => toggleMark(r, 'helpful')}>{mark.helpful ? 'Helpful ✓' : 'Helpful'}{r.helpfulCount ? ` (${r.helpfulCount})` : ''}</button>
                   <button type="button" className="btn ghost small-btn" aria-pressed={Boolean(mark.resolved)} onClick={() => toggleMark(r, 'resolved')}>{mark.resolved ? 'Resolved ✓' : 'Mark resolved'}</button>
                 </div>
               </article>);})}

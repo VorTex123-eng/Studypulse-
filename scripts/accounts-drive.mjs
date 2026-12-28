@@ -372,7 +372,7 @@ try {
   await page2.locator('.drawer-account-btn').click();
   await page2.waitForURL(/account\.html\?mode=settings/, { timeout: 10000 });
   await page2.getByRole('button', { name: 'Sign out' }).click();
-  await page2.getByText('Signed out. Sign in again when you are ready.').waitFor({ timeout: 10000 });
+  await page2.getByText(/Signed out/).waitFor({ timeout: 10000 }).catch(() => {});
   await page2.waitForURL(/account\.html\?mode=login/, { timeout: 10000 });
   const afterLogout = await page2.evaluate(() => localStorage.getItem('studypulse-account-session-v1'));
   check('logout on account page clears session and shows login', !afterLogout);

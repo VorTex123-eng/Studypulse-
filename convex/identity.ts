@@ -20,6 +20,7 @@ export const ensureGuest = mutation({
     const guestId = cleanGuestId(args.guestId);
     const hash = tokenHash(args.guestToken);
     const name = cleanText(args.name, 60, "Name", true);
+    if (!/[\p{L}\p{N}]/u.test(name)) throw new ConvexError("Name is required");
     const email = cleanEmail(args.email);
     const now = Date.now();
     const existing = await ctx.db
@@ -39,14 +40,24 @@ export const ensureGuest = mutation({
       if (!constantTimeEqual(existing.tokenHash, hash)) {
         throw new ConvexError("Guest identity could not be verified");
       }
+      // The first guest email sticks. Later calls carrying a
+      // different email are ignored, not applied, so a guest identity
+      // cannot churn through addresses or attach someone else's.
+      // Signup still takes its own explicit email and overwrites
+      // this on upgrade, so a typo here is not a lock-in. A legacy
+      // guest email that now belongs to a password account is
+      // cleared instead of shadowing that account.
+      let stuckEmail = existing.email;
+      if (existing.email && email === existing.email && !safeEmail) stuckEmail = undefined;
+      if (!existing.email && safeEmail) stuckEmail = safeEmail;
       await ctx.db.patch(existing._id, {
         name,
-        ...(safeEmail ? { email: safeEmail } : {}),
+        email: stuckEmail,
         isGuest: true,
         updatedAt: now,
         lastSeenAt: now,
       });
-      return publicUser({ ...existing, name, email: safeEmail ?? existing.email, isGuest: true, lastSeenAt: now });
+      return publicUser({ ...existing, name, email: stuckEmail, isGuest: true, lastSeenAt: now });
     }
 
     const id = await ctx.db.insert("users", {

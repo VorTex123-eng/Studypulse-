@@ -93,7 +93,8 @@ export default defineSchema({
     revokedAt: v.optional(v.number()),
   })
     .index("by_tokenHash", ["tokenHash"])
-    .index("by_userId", ["userId"]),
+    .index("by_userId", ["userId"])
+    .index("by_expiresAt", ["expiresAt"]),
 
   passwordResets: defineTable({
     userId: v.id("users"),
@@ -103,7 +104,8 @@ export default defineSchema({
     usedAt: v.optional(v.number()),
   })
     .index("by_tokenHash", ["tokenHash"])
-    .index("by_userId", ["userId"]),
+    .index("by_userId", ["userId"])
+    .index("by_expiresAt", ["expiresAt"]),
 
   emailVerifications: defineTable({
     userId: v.id("users"),
@@ -114,7 +116,8 @@ export default defineSchema({
     usedAt: v.optional(v.number()),
   })
     .index("by_tokenHash", ["tokenHash"])
-    .index("by_userId", ["userId"]),
+    .index("by_userId", ["userId"])
+    .index("by_expiresAt", ["expiresAt"]),
 
   authAttempts: defineTable({
     key: v.string(),
@@ -123,7 +126,8 @@ export default defineSchema({
     windowStartedAt: v.number(),
     lockedUntil: v.optional(v.number()),
     updatedAt: v.number(),
-  }).index("by_key_and_kind", ["key", "kind"]),
+  }).index("by_key_and_kind", ["key", "kind"])
+    .index("by_updatedAt", ["updatedAt"]),
 
   circles: defineTable({
     code: v.string(),
@@ -133,6 +137,9 @@ export default defineSchema({
     startTogetherAt: v.optional(v.union(v.number(), v.null())),
     startTogetherBy: v.optional(v.union(v.id("users"), v.null())),
     previousCode: v.optional(v.string()),
+    // Old code works for existing members only during a short grace
+    // window after a reset, then it is revoked for everyone.
+    previousCodeExpiresAt: v.optional(v.number()),
     circleSessionId: v.optional(v.union(v.string(), v.null())),
     circleSessionState: v.optional(v.union(v.literal("idle"), v.literal("countdown"), v.literal("active"), v.literal("ended"))),
     circleSessionEndedAt: v.optional(v.union(v.number(), v.null())),
@@ -153,7 +160,11 @@ export default defineSchema({
   })
     .index("by_code", ["code"])
     .index("by_previousCode", ["previousCode"])
-    .index("by_ownerId", ["ownerId"]),
+    .index("by_ownerId", ["ownerId"])
+    .index("by_ownerId_and_createdAt", ["ownerId", "createdAt"])
+    .index("by_sharedMaterialBy", ["sharedMaterialBy"])
+    .index("by_startTogetherBy", ["startTogetherBy"])
+    .index("by_circleSessionEndedBy", ["circleSessionEndedBy"]),
 
   circleMembers: defineTable({
     circleId: v.id("circles"),
@@ -179,6 +190,9 @@ export default defineSchema({
     topic: v.string(),
     progress: v.number(),
     checkin: v.string(),
+    // Client heartbeat version: a stale tab with an older version
+    // cannot overwrite newer presence.
+    version: v.optional(v.number()),
     lastSeenAt: v.number(),
     updatedAt: v.number(),
   })
@@ -223,6 +237,7 @@ export default defineSchema({
   })
     .index("by_resourceId", ["resourceId"])
     .index("by_userId", ["userId"])
+    .index("by_resourceId_and_kind", ["resourceId", "kind"])
     .index("by_resourceId_and_userId_and_kind", ["resourceId", "userId", "kind"]),
 
   notifications: defineTable({
@@ -230,6 +245,7 @@ export default defineSchema({
     kind: v.union(v.literal("nudge"), v.literal("encourage"), v.literal("start-together"), v.literal("start-cancelled"), v.literal("session-finished"), v.literal("session-ended"), v.literal("member-joined"), v.literal("member-left"), v.literal("member-removed"), v.literal("circle-deleted"), v.literal("material-shared")),
     text: v.string(), readAt: v.optional(v.number()), createdAt: v.number(),
   }).index("by_toUserId_and_createdAt", ["toUserId", "createdAt"])
+    .index("by_toUserId_and_circleId_and_createdAt", ["toUserId", "circleId", "createdAt"])
     .index("by_circleId_and_createdAt", ["circleId", "createdAt"])
     .index("by_fromUserId_and_createdAt", ["fromUserId", "createdAt"]),
   activity: defineTable({
@@ -240,16 +256,27 @@ export default defineSchema({
     circleId: v.id("circles"), userId: v.id("users"), targetType: v.string(), targetId: v.string(), emoji: v.string(), createdAt: v.number(),
   }).index("by_circleId_and_createdAt", ["circleId", "createdAt"])
     .index("by_circleId_and_targetId", ["circleId", "targetId"])
+    .index("by_circleId_and_userId_and_targetId", ["circleId", "userId", "targetId"])
     .index("by_userId", ["userId"])
+    .index("by_userId_and_createdAt", ["userId", "createdAt"])
     .index("by_targetId", ["targetId"]),
   reports: defineTable({
     circleId: v.id("circles"), reporterId: v.id("users"), reportedUserId: v.id("users"), reason: v.string(), createdAt: v.number(),
   }).index("by_circleId_and_createdAt", ["circleId", "createdAt"])
+    .index("by_circleId_and_reporterId_and_reportedUserId", ["circleId", "reporterId", "reportedUserId"])
     .index("by_reporterId", ["reporterId"])
+    .index("by_reporterId_and_createdAt", ["reporterId", "createdAt"])
     .index("by_reportedUserId", ["reportedUserId"]),
   blocks: defineTable({
-    blockerId: v.id("users"), blockedUserId: v.id("users"), createdAt: v.number(),
+    blockerId: v.id("users"), blockedUserId: v.id("users"),
+    // Blocks are per circle. Legacy rows without a circleId apply
+    // everywhere until the owner unblocks them.
+    circleId: v.optional(v.id("circles")),
+    createdAt: v.number(),
   }).index("by_blockerId", ["blockerId"])
+    .index("by_blockerId_and_circleId", ["blockerId", "circleId"])
+    .index("by_circleId", ["circleId"])
+    .index("by_blockerId_and_createdAt", ["blockerId", "createdAt"])
     .index("by_blockedUserId", ["blockedUserId"])
     .index("by_blockerId_and_blockedUserId", ["blockerId", "blockedUserId"]),
   diagnostics: defineTable({
@@ -273,6 +300,7 @@ export default defineSchema({
     diagReport: v.optional(diagnosticReportValidator),
     diagSubmittedAt: v.optional(v.number()),
     intensityChoice: v.optional(v.string()),
+    clientSavedAt: v.optional(v.number()),
     savedAt: v.number(),
     updatedAt: v.number(),
   }).index("by_userId", ["userId"]),
@@ -310,8 +338,12 @@ export default defineSchema({
     fuzzy: v.string(),
     reflection: v.string(),
     completedAt: v.number(),
+    // Server insertion time, for rate limiting. completedAt is the
+    // client's clock and can be backdated for offline sync.
+    createdAt: v.optional(v.number()),
   })
     .index("by_userId", ["userId"])
+    .index("by_userId_and_createdAt", ["userId", "createdAt"])
     .index("by_userId_and_completedAt", ["userId", "completedAt"])
     .index("by_userId_and_clientSessionId", ["userId", "clientSessionId"])
     .index("by_circleId_and_completedAt", ["circleId", "completedAt"]),

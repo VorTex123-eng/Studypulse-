@@ -18,7 +18,7 @@ function StepHeader({ step, kicker, title, expanded, done, status, onChoose }) {
   );
 }
 
-export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, explainStuck, stuckBusy, difficulty, question, picked, answer, nextQuestion, retryPractice, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved, focus }) {
+export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, myProgress, allMembers, explain, explainMode, explainLoading, retryExplain, explainStuck, completeSession, completingSession, stuckBusy, difficulty, question, picked, answer, nextQuestion, retryPractice, answered, correctCount, sessionActive, summary, startSession, questionMode, analyseReflection, aiBusy, diagnosticSaved, focus }) {
   const finished = allMembers.filter(m => m.progress >= 100).length;
   const plannedSeconds = s.plan ? s.plan.minutes * 60 : 0;
   const plannedMmss = `${String(Math.floor(plannedSeconds / 60)).padStart(2, '0')}:${String(plannedSeconds % 60).padStart(2, '0')}`;
@@ -75,7 +75,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
       clearTimeout(timer);
       timer = setTimeout(() => {
         if (window.innerWidth <= 900 || expandedStep) return;
-        if (Date.now() - autoSuppressedRef.current < 12000) return;
+        if (Date.now() - autoSuppressedRef.current < 4000) { timer = setTimeout(measure, 4100); return; }
         const heights = [1,2,3].map(step => document.getElementById(`session-step-${step}`)?.getBoundingClientRect().height || 0);
         const tallest = Math.max(...heights);
         const others = heights.filter(h => h !== tallest);
@@ -206,6 +206,9 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
                 ? (s.aiConsent ? 'Your weak parts starter is being made from your saved material.' : 'Diagnostic saved. Turn on AI consent in Diagnostic to make a starter from your material.')
                 : 'No starter yet. Save your diagnostic with material and AI consent first.')}</p>
               {explainMode && <span className="pill">{explainMode}</span>}
+              {!explain && explainMode && !explainLoading && (
+                <button type="button" className="btn ghost" onClick={retryExplain}>Try again</button>
+              )}
             </div></div>
             </div></div>
           </article>
@@ -220,7 +223,7 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
               ))}</div>
               {picked != null && <>
                 <p role="status">{picked === question.answer ? 'Correct. ' : 'Not quite. '}{question.why}</p>
-                <button className="btn" onClick={() => nextQuestion(difficulty, answered)}>Next question (difficulty {difficulty})</button>
+                <button className="btn" disabled={aiBusy === 'practice'} onClick={() => nextQuestion(difficulty, answered)}>{aiBusy === 'practice' ? 'Making next question…' : `Next question (difficulty ${difficulty})`}</button>
               </>}
               <p className="muted small">Answered {answered.length} · correct {correctCount}</p>
             {questionMode && <span className="pill">{aiBusy === 'practice' ? 'Making next question…' : questionMode}</span>}
@@ -257,6 +260,11 @@ export default function SessionPage({ s, up, topic, timer, setTimer, rem, mmss, 
               </div>
             )}
             <p className="muted small">{sessionActive ? 'Finish when you are ready.' : 'Start a session first.'}</p>
+            {sessionActive && (
+              <button type="button" className="btn lime" disabled={completingSession} onClick={() => completeSession()}>
+                {completingSession ? 'Saving session…' : 'Finish session'}
+              </button>
+            )}
             </div></div>
           </article>
         </div>

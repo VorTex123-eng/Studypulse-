@@ -1,1 +1,67 @@
-{"rewrites":[{"destination":"/","source":"/index.html"},{"destination":"/account","source":"/account.html"},{"destination":"/today","source":"/today.html"},{"destination":"/circle","source":"/circle.html"},{"destination":"/session","source":"/session.html"},{"destination":"/board","source":"/board.html"},{"destination":"/progress","source":"/progress.html"},{"destination":"/diagnostic","source":"/diagnostic.html"}]}
+{
+  "rewrites": [
+    {
+      "destination": "/",
+      "source": "/index.html"
+    },
+    {
+      "destination": "/account",
+      "source": "/account.html"
+    },
+    {
+      "destination": "/today",
+      "source": "/today.html"
+    },
+    {
+      "destination": "/circle",
+      "source": "/circle.html"
+    },
+    {
+      "destination": "/session",
+      "source": "/session.html"
+    },
+    {
+      "destination": "/board",
+      "source": "/board.html"
+    },
+    {
+      "destination": "/progress",
+      "source": "/progress.html"
+    },
+    {
+      "destination": "/diagnostic",
+      "source": "/diagnostic.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://lovely-platypus-943.eu-west-1.convex.cloud wss://lovely-platypus-943.eu-west-1.convex.cloud https://*.convex.cloud wss://*.convex.cloud; worker-src 'self' blob:; child-src 'self' blob:; media-src 'self' blob: data:; manifest-src 'self'; upgrade-insecure-requests"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin"
+        }
+      ]
+    }
+  ]
+}

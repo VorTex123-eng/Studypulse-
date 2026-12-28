@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { sha256Hex } from "./lib/sha256";
 import { emailConfig, passwordResetEmail, sendEmail, verificationEmail } from "./lib/email";
@@ -398,8 +398,8 @@ describe("StudyPulse Convex Phase 1", () => {
     // Material text syncs only because the account opted in.
     await t.mutation(api.study.syncMaterialText, {
       sessionToken: second.sessionToken, name: "notes.txt", source: "upload",
-      text: "Atomic radius decreases across a period.", contentHash: sha256Hex("periodicity notes"),
-      wordCount: 6, charCount: 41,
+      text: "Atomic radius decreases across a period.", contentHash: sha256Hex("Atomic radius decreases across a period."),
+      wordCount: 6, charCount: 40,
     });
     const withMaterial = await t.query(api.study.getMyState, { sessionToken: signedUp.sessionToken });
     expect(withMaterial.materials[0].text).toContain("Atomic radius");
@@ -663,7 +663,9 @@ describe("StudyPulse Convex Phase 1", () => {
       ...ada,
       course: "CHM101", topic: "Periodicity", customTopic: "", style: "worked-example",
       confidence: 3, energy: 3, sleep: 7, stress: 2, timeAvailable: 30, calendar: "",
-      answers: Object.fromEntries(questions.map((q, i) => [String(i), q.answer])),
+      // First three (Atomic radius) wrong, the rest right: the
+      // report below must agree with these answers exactly.
+      answers: Object.fromEntries(questions.map((q, i) => [String(i), i < 3 ? (q.answer + 1) % 4 : q.answer])),
       scoreBefore: 70,
       aiQuestions: questions,
       diagReport: {
@@ -689,6 +691,7 @@ describe("StudyPulse Convex Phase 1", () => {
     // when shareMaterial is true. Only explicit text replaces it.
     await t.mutation(api.circles.createCircle, { ...ada, code: "KEEP12", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
     await t.mutation(api.circles.joinCircle, { ...tunde, code: "KEEP12" });
+    await t.mutation(api.circles.updateMyCircleSetup, { ...tunde, code: "KEEP12", minutes: 25, energy: 3, intensity: "steady", materialChoice: "admin" });
     const oldMaterial = "Atomic radius decreases across a period because effective nuclear charge rises. ".repeat(3);
     await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "KEEP12", shareMaterial: true, sharedMaterialText: oldMaterial, sharedMaterialName: "Old notes" });
     await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "KEEP12", name: "Renamed circle", shareMaterial: true });
@@ -790,5 +793,645 @@ describe("StudyPulse Convex Phase 1", () => {
     expect(again.user.email).toBe("ada@example.com");
     expect(again.user.id).not.toBe(adaId);
   });
+
+
+  const bola = { guestId: "guest_bola_123456789", guestToken: "bola-token-1234567890-abcdefghijklm" };
+
+  test("code collisions, previous code grace and archived reuse do not crash", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "CODE12", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "CODE12" });
+    await t.mutation(api.circles.resetCode, { ...ada, code: "CODE12", newCode: "CODE34" });
+    // Previous code works for members during the grace window,
+    // including board posts.
+    const posted = await t.mutation(api.board.addResource, { ...tunde, code: "CODE12", kind: "note", title: "Grace post", topic: "Periodicity" });
+    expect(posted.id).toBeTruthy();
+    const heartbeat = await t.mutation(api.circles.heartbeat, { ...tunde, code: "CODE12", status: "ready", topic: "Periodicity", progress: 0, checkin: "" });
+    expect(heartbeat.code).toBe("CODE34");
+    // Joining with the old code never works.
+    await t.mutation(api.identity.ensureGuest, { ...bola, name: "Bola", isGuest: true });
+    await expect(t.mutation(api.circles.joinCircle, { ...bola, code: "CODE12" })).rejects.toThrow(/not found/);
+    // After the grace window the old code is revoked for members too.
+    await t.run(async (ctx: any) => {
+      const rows = await ctx.db.query("circles").collect();
+      for (const row of rows) if (row.code === "CODE34") await ctx.db.patch(row._id, { previousCodeExpiresAt: Date.now() - 1000 });
+    });
+    const stale = await t.mutation(api.circles.heartbeat, { ...tunde, code: "CODE12", status: "ready", topic: "Periodicity", progress: 0, checkin: "" });
+    expect(stale.stale).toBe(true);
+    await expect(t.mutation(api.circles.sendMessage, { ...tunde, code: "CODE12", kind: "chat", text: "old code" }))
+      .rejects.toThrow(/not found/);
+    // Duplicate archived rows with the same code/previousCode cannot
+    // crash lookups, and the code can be reused after deletion.
+    await t.mutation(api.circles.deleteCircle, { ...ada, code: "CODE34" });
+    await t.run(async (ctx: any) => {
+      const adaRow = (await ctx.db.query("users").collect()).find((u: any) => u.name === "Ada");
+      await ctx.db.insert("circles", {
+        code: "CODE34", previousCode: "CODE12", ownerId: adaRow._id, course: "OLD", topic: "Old",
+        sharedTargetMinutes: 10, intensity: "steady", createdAt: Date.now() - 10000, updatedAt: Date.now() - 10000,
+        archivedAt: Date.now() - 5000,
+      });
+    });
+    const recreated = await t.mutation(api.circles.createCircle, { ...tunde, code: "CODE34", course: "MTH101", topic: "Integration", sharedTargetMinutes: 25, intensity: "steady" });
+    expect(recreated.code).toBe("CODE34");
+    const circle = await t.query(api.circles.getCircle, { ...tunde, code: "CODE34" });
+    expect(circle.circle.course).toBe("MTH101");
+    expect(circle.members.map((m: any) => m.name)).toEqual(["Tunde"]);
+  });
+
+  test("client message kinds, targeted privacy, heartbeat finished/version/paused, settings and start guards", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...bola, name: "Bola", isGuest: true });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "MSG123", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "MSG123" });
+    await t.mutation(api.circles.joinCircle, { ...bola, code: "MSG123" });
+    let circle = await t.query(api.circles.getCircle, { ...ada, code: "MSG123" });
+    const tundeId = circle.members.find((m: any) => m.name === "Tunde").id;
+    for (const kind of ["system", "done", "checkin"]) {
+      await expect(t.mutation(api.circles.sendMessage, { ...ada, code: "MSG123", kind, text: "forged" })).rejects.toThrow();
+    }
+    await expect(t.mutation(api.circles.sendMessage, { ...ada, code: "MSG123", kind: "chat", text: "hi", targetUserId: tundeId }))
+      .rejects.toThrow(/Only a nudge/);
+    const adaId = circle.circle.ownerId;
+    await expect(t.mutation(api.circles.sendMessage, { ...ada, code: "MSG123", kind: "nudge", text: "me", targetUserId: adaId }))
+      .rejects.toThrow(/yourself/);
+    await t.mutation(api.circles.sendMessage, { ...ada, code: "MSG123", kind: "nudge", text: "Private nudge for Tunde", targetUserId: tundeId });
+    const bolaView = await t.query(api.circles.getCircle, { ...bola, code: "MSG123" });
+    expect(bolaView.messages.some((m: any) => m.text.includes("Private nudge"))).toBe(false);
+    expect(bolaView.activity.some((a: any) => a.text.includes("Private nudge"))).toBe(false);
+    const tundeView = await t.query(api.circles.getCircle, { ...tunde, code: "MSG123" });
+    expect(tundeView.messages.some((m: any) => m.text.includes("Private nudge"))).toBe(true);
+
+    // Heartbeat cannot forge finished while idle or counting down.
+    let beat = await t.mutation(api.circles.heartbeat, { ...tunde, code: "MSG123", status: "finished", topic: "Periodicity", progress: 100, checkin: "" });
+    expect(beat.status).toBe("ready");
+    expect(beat.progress).toBe(99);
+    await t.mutation(api.circles.startTogether, { ...ada, code: "MSG123", delaySeconds: 10 });
+    await expect(t.mutation(api.circles.startTogether, { ...ada, code: "MSG123", delaySeconds: 10 }))
+      .rejects.toThrow(/countdown is already running/);
+    await expect(t.mutation(api.circles.updateCircleSettings, { ...ada, code: "MSG123", name: "Nope" }))
+      .rejects.toThrow(/End the circle session/);
+    await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "MSG123", pinnedAnnouncement: "Phones silent" });
+    beat = await t.mutation(api.circles.heartbeat, { ...tunde, code: "MSG123", status: "finished", topic: "Periodicity", progress: 100, checkin: "" });
+    expect(beat.status).toBe("ready");
+    // Move the sitting to active: finished is legitimate now.
+    await t.run(async (ctx: any) => {
+      const rows = await ctx.db.query("circles").collect();
+      for (const row of rows) if (row.code === "MSG123") await ctx.db.patch(row._id, { startTogetherAt: Date.now() - 60_000 });
+    });
+    await expect(t.mutation(api.circles.startTogether, { ...ada, code: "MSG123", delaySeconds: 10 }))
+      .rejects.toThrow(/already active/);
+    beat = await t.mutation(api.circles.heartbeat, { ...tunde, code: "MSG123", status: "finished", topic: "Periodicity", progress: 40, checkin: "" });
+    expect(beat.status).toBe("finished");
+    expect(beat.progress).toBe(100);
+    await t.mutation(api.circles.endCircleSession, { ...ada, code: "MSG123" });
+
+    // Version: a stale tab cannot overwrite newer presence. Paused sticks.
+    beat = await t.mutation(api.circles.heartbeat, { ...tunde, code: "MSG123", status: "focusing", topic: "Periodicity", progress: 50, checkin: "", version: 10 });
+    expect(beat.progress).toBe(50);
+    beat = await t.mutation(api.circles.heartbeat, { ...tunde, code: "MSG123", status: "ready", topic: "Periodicity", progress: 0, checkin: "", version: 9 });
+    expect(beat.staleVersion).toBe(true);
+    expect(beat.status).toBe("focusing");
+    expect(beat.progress).toBe(50);
+    beat = await t.mutation(api.circles.heartbeat, { ...tunde, code: "MSG123", status: "paused", topic: "Periodicity", progress: 60, checkin: "", version: 11 });
+    expect(beat.status).toBe("paused");
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "MSG123" });
+    expect(circle.members.find((m: any) => m.name === "Tunde").status).toBe("paused");
+    expect(circle.counts.members).toBe(3);
+    expect(circle.truncated.messages).toBe(false);
+  });
+
+  test("shared material only for admin choice, blocked excluded, capacity floor", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...bola, name: "Bola", isGuest: true });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "MAT123", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady", capacity: 2 });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "MAT123" });
+    await expect(t.mutation(api.circles.joinCircle, { ...bola, code: "MAT123" })).rejects.toThrow(/full/);
+    await expect(t.mutation(api.circles.updateCircleSettings, { ...ada, code: "MAT123", capacity: 2 })).resolves.toBeTruthy();
+    // Capacity cannot drop below current members (2 here, so use a
+    // third member in a second circle to prove the floor).
+    await t.mutation(api.circles.createCircle, { ...ada, code: "CAP123", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady", capacity: 12 });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "CAP123" });
+    await t.mutation(api.circles.joinCircle, { ...bola, code: "CAP123" });
+    await expect(t.mutation(api.circles.updateCircleSettings, { ...ada, code: "CAP123", capacity: 2 }))
+      .rejects.toThrow(/below the 3 members/);
+
+    await t.mutation(api.circles.updateMyCircleSetup, { ...tunde, code: "MAT123", minutes: 25, energy: 3, intensity: "steady", materialChoice: "mine" });
+    await expect(t.mutation(api.circles.updateCircleSettings, { ...ada, code: "MAT123", shareMaterial: true, sharedMaterialText: "too short" }))
+      .rejects.toThrow(/at least 120/);
+    const material = "Atomic radius decreases across a period because effective nuclear charge rises while shielding changes slowly. ".repeat(3);
+    await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "MAT123", shareMaterial: true, sharedMaterialText: material, sharedMaterialName: "Secret notes" });
+    let circle = await t.query(api.circles.getCircle, { ...tunde, code: "MAT123" });
+    expect(circle.circle.sharedMaterialState).toBe("shared");
+    expect(circle.circle.sharedMaterialText).toBe("");
+    expect(circle.circle.sharedMaterialName).toBe("");
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "MAT123" });
+    expect(circle.circle.sharedMaterialText).toContain("Atomic radius");
+    expect(circle.circle.sharedMaterialName).toBe("Secret notes");
+    // Settings save without text/name keeps both.
+    await t.mutation(api.circles.updateCircleSettings, { ...ada, code: "MAT123", shareMaterial: true });
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "MAT123" });
+    expect(circle.circle.sharedMaterialName).toBe("Secret notes");
+    // Choosing admin material reveals it; blocking the sharer hides it again.
+    await t.mutation(api.circles.updateMyCircleSetup, { ...tunde, code: "MAT123", minutes: 25, energy: 3, intensity: "steady", materialChoice: "admin" });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "MAT123" });
+    expect(circle.circle.sharedMaterialText).toContain("Atomic radius");
+    await t.mutation(api.circles.blockMember, { ...tunde, code: "MAT123", targetUserId: circle.circle.ownerId, blocked: true });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "MAT123" });
+    expect(circle.circle.sharedMaterialText).toBe("");
+    await t.mutation(api.circles.unblockMember, { ...tunde, targetUserId: circle.circle.ownerId });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "MAT123" });
+    expect(circle.circle.sharedMaterialText).toContain("Atomic radius");
+  });
+
+  test("board explicit desired state, helpful no self, resolved owner/admin, private resources, counts from marks", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...bola, name: "Bola", isGuest: true });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "BRD123", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "BRD123" });
+    await t.mutation(api.circles.joinCircle, { ...bola, code: "BRD123" });
+    const tundePost = await t.mutation(api.board.addResource, { ...tunde, code: "BRD123", kind: "stuck", title: "Shielding", topic: "Periodicity" });
+    await expect(t.mutation(api.board.markResource, { ...tunde, resourceId: tundePost.id, kind: "helpful", desired: true }))
+      .rejects.toThrow(/your own post/);
+    let mark = await t.mutation(api.board.markResource, { ...ada, resourceId: tundePost.id, kind: "helpful", desired: true });
+    expect(mark).toMatchObject({ helpful: true, helpfulCount: 1 });
+    mark = await t.mutation(api.board.markResource, { ...ada, resourceId: tundePost.id, kind: "helpful", desired: true });
+    expect(mark.helpfulCount).toBe(1);
+    // Stale stored counter is repaired from marks on read.
+    await t.run(async (ctx: any) => { await ctx.db.patch(tundePost.id, { helpfulCount: 99 }); });
+    let circle = await t.query(api.circles.getCircle, { ...ada, code: "BRD123" });
+    expect(circle.resources.find((r: any) => r.id === tundePost.id).helpfulCount).toBe(1);
+    mark = await t.mutation(api.board.markResource, { ...ada, resourceId: tundePost.id, kind: "helpful", desired: false });
+    expect(mark).toMatchObject({ helpful: false, helpfulCount: 0 });
+    mark = await t.mutation(api.board.markResource, { ...ada, resourceId: tundePost.id, kind: "helpful", desired: false });
+    expect(mark.helpfulCount).toBe(0);
+    // Resolved: Bola is neither owner nor admin.
+    await expect(t.mutation(api.board.markResource, { ...bola, resourceId: tundePost.id, kind: "resolved", desired: true }))
+      .rejects.toThrow(/post owner or the circle admin/);
+    mark = await t.mutation(api.board.markResource, { ...ada, resourceId: tundePost.id, kind: "resolved", desired: true });
+    expect(mark.resolved).toBe(true);
+    mark = await t.mutation(api.board.markResource, { ...ada, resourceId: tundePost.id, kind: "resolved", desired: true });
+    expect(mark.resolved).toBe(true);
+    mark = await t.mutation(api.board.markResource, { ...tunde, resourceId: tundePost.id, kind: "resolved", desired: false });
+    expect(mark.resolved).toBe(false);
+    // Private resource returns in getMyState and only the owner marks it.
+    const priv = await t.mutation(api.board.addResource, { ...ada, kind: "note", title: "My private note", topic: "Periodicity" });
+    const state = await t.query(api.study.getMyState, ada);
+    expect(state.privateResources.map((r: any) => r.title)).toContain("My private note");
+    await expect(t.mutation(api.board.markResource, { ...tunde, resourceId: priv.id, kind: "resolved", desired: true }))
+      .rejects.toThrow(/cannot change/);
+    mark = await t.mutation(api.board.markResource, { ...ada, resourceId: priv.id, kind: "resolved", desired: true });
+    expect(mark.resolved).toBe(true);
+  });
+
+
+
+  test("react report block guards, per-circle block, admin reports, unblock", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...bola, name: "Bola", isGuest: true });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "SAF123", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "SAF456", course: "MTH101", topic: "Integration", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "SAF123" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "SAF456" });
+    await t.mutation(api.circles.sendMessage, { ...ada, code: "SAF123", kind: "chat", text: "Ada activity post" });
+    let circle = await t.query(api.circles.getCircle, { ...tunde, code: "SAF123" });
+    const adaId = circle.circle.ownerId;
+    const tundeId = circle.members.find((m: any) => m.name === "Tunde").id;
+    const activity = circle.activity.find((a: any) => a.text === "Ada activity post");
+    await expect(t.mutation(api.circles.react, { ...tunde, code: "SAF123", targetType: "activity", targetId: activity.id, emoji: "not-an-emoji" }))
+      .rejects.toThrow(/not available/);
+    await expect(t.mutation(api.circles.react, { ...tunde, code: "SAF123", targetType: "activity", targetId: "made-up-id", emoji: "🔥" }))
+      .rejects.toThrow(/not found/);
+    await expect(t.mutation(api.circles.react, { ...ada, code: "SAF123", targetType: "activity", targetId: activity.id, emoji: "🔥" }))
+      .rejects.toThrow(/your own post/);
+    let reaction = await t.mutation(api.circles.react, { ...tunde, code: "SAF123", targetType: "activity", targetId: activity.id, emoji: "🔥" });
+    expect(reaction.active).toBe(true);
+    reaction = await t.mutation(api.circles.react, { ...tunde, code: "SAF123", targetType: "activity", targetId: activity.id, emoji: "🔥" });
+    expect(reaction.active).toBe(false);
+
+    await expect(t.mutation(api.circles.reportMember, { ...tunde, code: "SAF123", targetUserId: tundeId, reason: "self" }))
+      .rejects.toThrow(/report yourself/);
+    let report = await t.mutation(api.circles.reportMember, { ...tunde, code: "SAF123", targetUserId: adaId, reason: "Spam" });
+    expect(report.duplicate).toBe(false);
+    report = await t.mutation(api.circles.reportMember, { ...tunde, code: "SAF123", targetUserId: adaId, reason: "Spam again" });
+    expect(report.duplicate).toBe(true);
+    await expect(t.query(api.circles.getReports, { ...tunde, code: "SAF123" })).rejects.toThrow(/Only the circle admin/);
+    const reports = await t.query(api.circles.getReports, { ...ada, code: "SAF123" });
+    expect(reports.reports).toHaveLength(1);
+    expect(reports.reports[0]).toMatchObject({ reporter: "Tunde", reported: "Ada", reason: "Spam" });
+
+    await expect(t.mutation(api.circles.blockMember, { ...tunde, code: "SAF123", targetUserId: tundeId, blocked: true }))
+      .rejects.toThrow(/block yourself/);
+    const bolaState = await t.query(api.study.getMyState, bola);
+    await expect(t.mutation(api.circles.blockMember, { ...tunde, code: "SAF123", targetUserId: bolaState.user.id, blocked: true }))
+      .rejects.toThrow(/Join this circle first/);
+    // Per-circle: blocking Ada in SAF123 does not hide her in SAF456,
+    // and her notifications/resources are filtered in SAF123.
+    await t.mutation(api.circles.sendMessage, { ...ada, code: "SAF123", kind: "nudge", text: "Nudge before block", targetUserId: tundeId });
+    await t.mutation(api.board.addResource, { ...ada, code: "SAF123", kind: "note", title: "Ada board post", topic: "Periodicity" });
+    await t.mutation(api.circles.blockMember, { ...tunde, code: "SAF123", targetUserId: adaId, blocked: true });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "SAF123" });
+    expect(circle.members.map((m: any) => m.name)).toEqual(["Tunde"]);
+    expect(circle.resources.some((r: any) => r.title === "Ada board post")).toBe(false);
+    expect(circle.notifications.some((n: any) => n.text === "Nudge before block")).toBe(false);
+    const other = await t.query(api.circles.getCircle, { ...tunde, code: "SAF456" });
+    expect(other.members.map((m: any) => m.name).sort()).toEqual(["Ada", "Tunde"]);
+    const blocks = await t.query(api.circles.myBlocks, tunde);
+    expect(blocks.blocks).toHaveLength(1);
+    expect(blocks.blocks[0].code).toBe("SAF123");
+    await t.mutation(api.circles.unblockMember, { ...tunde, targetUserId: adaId });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "SAF123" });
+    expect(circle.members.map((m: any) => m.name).sort()).toEqual(["Ada", "Tunde"]);
+  });
+
+  test("notifications per-circle filtering, terminal read, delete cleanup", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "NOT123", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "NOT456", course: "MTH101", topic: "Integration", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "NOT123" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "NOT456" });
+    const adaState = await t.query(api.study.getMyState, ada);
+    const tundeState = await t.query(api.study.getMyState, tunde);
+    await t.run(async (ctx: any) => {
+      const circles = await ctx.db.query("circles").collect();
+      const target = circles.find((c: any) => c.code === "NOT123");
+      const other = circles.find((c: any) => c.code === "NOT456");
+      for (let i = 0; i < 40; i++) {
+        await ctx.db.insert("notifications", {
+          circleId: other._id, fromUserId: adaState.user.id, toUserId: tundeState.user.id,
+          kind: "encourage", text: `Other circle ${i}`, createdAt: Date.now() + i,
+        });
+      }
+      await ctx.db.insert("notifications", {
+        circleId: target._id, fromUserId: adaState.user.id, toUserId: tundeState.user.id,
+        kind: "encourage", text: "Target circle note", createdAt: Date.now() - 1000,
+      });
+    });
+    let circle = await t.query(api.circles.getCircle, { ...tunde, code: "NOT123" });
+    expect(circle.notifications.some((n: any) => n.text === "Target circle note")).toBe(true);
+    expect(circle.notifications.every((n: any) => !n.text.startsWith("Other circle"))).toBe(true);
+
+    await t.mutation(api.circles.sendMessage, { ...ada, code: "NOT123", kind: "chat", text: "To be cleaned" });
+    await t.mutation(api.board.addResource, { ...ada, code: "NOT123", kind: "note", title: "Clean me", topic: "Periodicity" });
+    await t.mutation(api.circles.deleteCircle, { ...ada, code: "NOT123" });
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "NOT123" });
+    expect(circle.deleted).toBe(true);
+    const terminalId = circle.notifications[0].id;
+    expect(circle.notifications[0].readAt).toBeNull();
+    const marked = await t.mutation(api.circles.markNotificationRead, { ...tunde, code: "NOT123", notificationId: terminalId });
+    expect(marked.read).toBe(true);
+    circle = await t.query(api.circles.getCircle, { ...tunde, code: "NOT123" });
+    expect(circle.notifications[0].readAt).toBeTruthy();
+    const markedAll = await t.mutation(api.circles.markNotificationsRead, { ...tunde, code: "NOT123" });
+    expect(markedAll.count).toBe(0);
+    await t.run(async (ctx: any) => {
+      const circles = await ctx.db.query("circles").collect();
+      const deleted = circles.find((c: any) => c.code === "NOT123");
+      for (const table of ["messages", "resources", "activity", "reactions", "reports", "circleMembers", "presence"]) {
+        const rows = await ctx.db.query(table).collect();
+        expect(rows.filter((row: any) => row.circleId === deleted._id)).toEqual([]);
+      }
+      const notes = (await ctx.db.query("notifications").collect())
+        .filter((row: any) => row.circleId === deleted._id);
+      expect(notes.every((row: any) => row.kind === "circle-deleted")).toBe(true);
+      expect(notes.length).toBeGreaterThan(0);
+    });
+  });
+
+  test("diagnostic stale save, report validation, material hash and deletion", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    const base: any = {
+      ...ada, course: "CHM101", topic: "Periodicity", customTopic: "", style: "worked-example",
+      confidence: 3, energy: 3, sleep: 7, stress: 2, timeAvailable: 30, calendar: "",
+      answers: {}, material: { name: "notes.txt", source: "paste", wordCount: 10, charCount: 60, contentHash: sha256Hex("diag notes") },
+    };
+    const savedAt = Date.now();
+    const first = await t.mutation(api.study.saveDiagnostic, { ...base, clientSavedAt: savedAt });
+    expect(first.stale).toBe(false);
+    const duplicate = await t.mutation(api.study.saveDiagnostic, { ...base, course: "OTHER", clientSavedAt: savedAt });
+    expect(duplicate.duplicate).toBe(true);
+    const stale = await t.mutation(api.study.saveDiagnostic, { ...base, course: "STALE", clientSavedAt: savedAt - 60_000 });
+    expect(stale.stale).toBe(true);
+    let state = await t.query(api.study.getMyState, ada);
+    expect(state.diagnostic.course).toBe("CHM101");
+    expect(state.materials).toHaveLength(1);
+
+    await expect(t.mutation(api.study.saveDiagnostic, {
+      ...base, clientSavedAt: savedAt + 1000,
+      diagReport: { total: 10, correct: 7, score: 99, weakTopics: [], strongTopics: [], recommendation: "standard", advice: "Go." },
+    })).rejects.toThrow(/score does not match/);
+    await expect(t.mutation(api.study.saveDiagnostic, {
+      ...base, clientSavedAt: savedAt + 2000,
+      aiQuestions: [{ q: "Q?", options: ["A", "B"], answer: 0 }],
+    })).rejects.toThrow(/full set of 10/);
+    await expect(t.mutation(api.study.saveDiagnostic, {
+      ...base, clientSavedAt: savedAt + 3000,
+      material: { name: "n.txt", source: "paste", wordCount: 2, charCount: 11, contentHash: sha256Hex("different!!"), text: "hello world" },
+    })).rejects.toThrow(/hash does not match/);
+
+    // Saving with no material deletes the synced material rows.
+    await t.mutation(api.study.saveDiagnostic, {
+      ...base, clientSavedAt: savedAt + 4000,
+      material: { name: "", source: "none", wordCount: 0, charCount: 0, contentHash: sha256Hex("") },
+    });
+    state = await t.query(api.study.getMyState, ada);
+    expect(state.materials).toEqual([]);
+    // Explicit deleteMaterial also works.
+    await t.mutation(api.study.saveDiagnostic, { ...base, clientSavedAt: savedAt + 5000 });
+    const deleted = await t.mutation(api.study.deleteMaterial, ada);
+    expect(deleted.deleted).toBe(1);
+    state = await t.query(api.study.getMyState, ada);
+    expect(state.materials).toEqual([]);
+  });
+
+  test("completeSession score consistency, mute, allFinished duplicate, progress totals", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "FIN123", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "FIN123" });
+    await t.mutation(api.circles.setMuted, { ...tunde, code: "FIN123", muted: true });
+    const adaDone = await t.mutation(api.study.completeSession, {
+      ...ada, code: "FIN123", clientSessionId: "fin-ada", course: "CHM101", topic: "Periodicity",
+      minutes: 20, correct: 1, answered: 4, score: 100, energy: 3, stress: 2,
+      fuzzy: "", reflection: "", completedAt: Date.now(),
+    });
+    expect(adaDone.allFinished).toBe(false);
+    let state = await t.query(api.study.getMyState, ada);
+    expect(state.sessions[0].score).toBe(25);
+    let circle = await t.query(api.circles.getCircle, { ...tunde, code: "FIN123" });
+    expect(circle.notifications.some((n: any) => n.kind === "session-finished")).toBe(false);
+    const tundeArgs = {
+      ...tunde, code: "FIN123", clientSessionId: "fin-tunde", course: "CHM101", topic: "Periodicity",
+      minutes: 15, correct: 3, answered: 4, score: 75, energy: 3, stress: 2,
+      fuzzy: "", reflection: "", completedAt: Date.now(),
+    };
+    const tundeDone = await t.mutation(api.study.completeSession, tundeArgs);
+    expect(tundeDone.allFinished).toBe(true);
+    const duplicate = await t.mutation(api.study.completeSession, tundeArgs);
+    expect(duplicate.duplicate).toBe(true);
+    expect(duplicate.allFinished).toBe(true);
+    expect(duplicate.progress.totalSessions).toBe(1);
+    // Progress totals recompute from sessions even if the row drifted.
+    await t.run(async (ctx: any) => {
+      const rows = await ctx.db.query("progress").collect();
+      for (const row of rows) await ctx.db.patch(row._id, { totalSessions: 99, totalMinutes: 9999 });
+    });
+    await t.mutation(api.study.completeSession, {
+      ...ada, clientSessionId: "fin-ada-2", course: "CHM101", topic: "Periodicity",
+      minutes: 10, correct: 2, answered: 2, energy: 3, stress: 2,
+      fuzzy: "", reflection: "", completedAt: Date.now(),
+    });
+    state = await t.query(api.study.getMyState, ada);
+    expect(state.progress.totalSessions).toBe(2);
+    expect(state.progress.totalMinutes).toBe(30);
+    circle = await t.query(api.circles.getCircle, { ...ada, code: "FIN123", timeZone: "Africa/Lagos" });
+    expect(circle.circle.streak).toBeGreaterThanOrEqual(1);
+    await expect(t.query(api.circles.getCircle, { ...ada, code: "FIN123", timeZone: "Not/AZone" }))
+      .rejects.toThrow(/Time zone is invalid/);
+  });
+
+  test("completeSession rate limit by server time", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    for (let i = 0; i < 20; i++) {
+      await t.mutation(api.study.completeSession, {
+        ...ada, clientSessionId: `rate-${i}`, course: "CHM101", topic: "Periodicity",
+        minutes: 5, correct: 1, answered: 2, energy: 3, stress: 2,
+        fuzzy: "", reflection: "", completedAt: Date.now() - i * 86_400_000 / 10,
+      });
+    }
+    await expect(t.mutation(api.study.completeSession, {
+      ...ada, clientSessionId: "rate-21", course: "CHM101", topic: "Periodicity",
+      minutes: 5, correct: 1, answered: 2, energy: 3, stress: 2,
+      fuzzy: "", reflection: "", completedAt: Date.now(),
+    })).rejects.toThrow(/Too many sessions/);
+    const duplicate = await t.mutation(api.study.completeSession, {
+      ...ada, clientSessionId: "rate-0", course: "CHM101", topic: "Periodicity",
+      minutes: 5, correct: 1, answered: 2, energy: 3, stress: 2,
+      fuzzy: "", reflection: "", completedAt: Date.now(),
+    });
+    expect(duplicate.duplicate).toBe(true);
+  });
+
+
+
+  test("changePassword rate limit, same password, reset token revocation", async () => {
+    const t = convexTest(schema, modules);
+    const signedUp = await t.action(api.accounts.signUp, {
+      ...ada, name: "Ada", email: "ada@example.com", password: "CircleFocus!42",
+    });
+    const resetToken = "c".repeat(64);
+    await t.run(async (ctx: any) => {
+      await ctx.db.insert("passwordResets", {
+        userId: signedUp.user.id, tokenHash: sha256Hex(`studypulse-reset-v1:${resetToken}`),
+        createdAt: Date.now(), expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+    });
+    await expect(t.action(api.accounts.changePassword, {
+      sessionToken: signedUp.sessionToken, currentPassword: "CircleFocus!42", newPassword: "CircleFocus!42",
+    })).rejects.toThrow(/different/);
+    await t.action(api.accounts.changePassword, {
+      sessionToken: signedUp.sessionToken, currentPassword: "CircleFocus!42", newPassword: "NewFocus!4242",
+    });
+    await expect(t.action(api.accounts.resetPassword, { token: resetToken, password: "OtherFocus!42" }))
+      .rejects.toThrow(/invalid or has expired/);
+    await expect(t.action(api.accounts.logIn, { email: "ada@example.com", password: "CircleFocus!42" }))
+      .rejects.toThrow(/incorrect/);
+    const login = await t.action(api.accounts.logIn, { email: "ada@example.com", password: "NewFocus!4242" });
+    expect(login.user.id).toBe(signedUp.user.id);
+    // Five wrong current passwords lock change-password guessing.
+    for (let i = 0; i < 5; i++) {
+      await expect(t.action(api.accounts.changePassword, {
+        sessionToken: signedUp.sessionToken, currentPassword: "WrongFocus!42", newPassword: "AnotherFocus!42",
+      })).rejects.toThrow(/Current password is incorrect/);
+    }
+    await expect(t.action(api.accounts.changePassword, {
+      sessionToken: signedUp.sessionToken, currentPassword: "NewFocus!4242", newPassword: "AnotherFocus!42",
+    })).rejects.toThrow(/Too many attempts/);
+  });
+
+  test("reset password policy uses email and name, clears login lock, squatting needs mailbox proof", async () => {
+    const t = convexTest(schema, modules);
+    const signedUp = await t.action(api.accounts.signUp, {
+      ...ada, name: "Adaeze", email: "adaeze@example.com", password: "CircleFocus!42",
+    });
+    // A second signup with the same unverified email cannot take it
+    // over; it is pointed at mailbox proof instead.
+    await expect(t.action(api.accounts.signUp, {
+      ...tunde, name: "Bola", email: "adaeze@example.com", password: "OwnerFocus!42",
+    })).rejects.toThrow(/not confirmed.*Forgot password/);
+    for (let i = 0; i < 5; i++) {
+      await expect(t.action(api.accounts.logIn, { email: "adaeze@example.com", password: "WrongFocus!42" }))
+        .rejects.toThrow(/incorrect/);
+    }
+    await expect(t.action(api.accounts.logIn, { email: "adaeze@example.com", password: "CircleFocus!42" }))
+      .rejects.toThrow(/Too many attempts/);
+    const token = "d".repeat(64);
+    await t.run(async (ctx: any) => {
+      await ctx.db.insert("passwordResets", {
+        userId: signedUp.user.id, tokenHash: sha256Hex(`studypulse-reset-v1:${token}`),
+        createdAt: Date.now(), expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+    });
+    await expect(t.action(api.accounts.resetPassword, { token, password: "AdaezeFocus!42" }))
+      .rejects.toThrow(/must not contain your email name|must not contain your name/);
+    const reset = await t.action(api.accounts.resetPassword, { token, password: "NewFocus!4242" });
+    expect(reset.user.emailVerified).toBe(true);
+    // Login lock cleared by the completed reset.
+    const login = await t.action(api.accounts.logIn, { email: "adaeze@example.com", password: "NewFocus!4242" });
+    expect(login.user.id).toBe(signedUp.user.id);
+  });
+
+  test("parallel login burst is reserved before password derivation", async () => {
+    const t = convexTest(schema, modules);
+    await t.action(api.accounts.signUp, {
+      ...ada, name: "Ada", email: "ada@example.com", password: "CircleFocus!42",
+    });
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () => t.action(api.accounts.logIn, { email: "ada@example.com", password: "WrongFocus!42" })),
+    );
+    const messages = results.map((r: any) => String(r.reason?.message || r.reason || ""));
+    const incorrect = messages.filter((m: string) => m.includes("incorrect")).length;
+    const limited = messages.filter((m: string) => m.includes("Too many attempts")).length;
+    expect(incorrect).toBeLessThanOrEqual(5);
+    expect(limited).toBeGreaterThanOrEqual(5);
+  });
+
+  test("email provider failure burns no cooldown or allowance and reveals nothing", async () => {
+    const t = convexTest(schema, modules);
+    const oldEnv = { ...process.env };
+    const oldFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    let providerOk = false;
+    process.env.STUDYPULSE_EMAIL_PROVIDER = "resend";
+    process.env.RESEND_API_KEY = "test-resend-key";
+    process.env.STUDYPULSE_EMAIL_FROM = "StudyPulse <hello@example.com>";
+    process.env.STUDYPULSE_APP_URL = "https://studypulse-khaki.vercel.app";
+    globalThis.fetch = (async () => {
+      fetchCalls++;
+      return { ok: providerOk, status: providerOk ? 200 : 500 };
+    }) as any;
+    try {
+      const signedUp = await t.action(api.accounts.signUp, {
+        ...ada, name: "Ada", email: "ada@example.com", password: "CircleFocus!42",
+      });
+      expect(signedUp.verificationEmail.sent).toBe(false);
+      const callsAfterSignup = fetchCalls;
+      // Immediate resend is not cooldown-blocked by the failed send.
+      const resend = await t.action(api.accounts.resendVerificationEmail, { sessionToken: signedUp.sessionToken });
+      expect(resend.sent).toBe(false);
+      expect(resend.cooldownSeconds || 0).toBe(0);
+      expect(fetchCalls).toBe(callsAfterSignup + 1);
+      await t.run(async (ctx: any) => {
+        expect(await ctx.db.query("emailVerifications").collect()).toEqual([]);
+      });
+      // Reset: existing and unknown emails get the identical answer,
+      // and repeated provider failures never lock the allowance.
+      const existing = await t.action(api.accounts.requestPasswordReset, { email: "ada@example.com" });
+      const unknown = await t.action(api.accounts.requestPasswordReset, { email: "nobody@example.com" });
+      expect(existing).toEqual(unknown);
+      for (let i = 0; i < 4; i++) {
+        const again = await t.action(api.accounts.requestPasswordReset, { email: "ada@example.com" });
+        expect(again).toEqual(existing);
+      }
+      await t.run(async (ctx: any) => {
+        expect(await ctx.db.query("passwordResets").collect()).toEqual([]);
+      });
+      providerOk = true;
+      const sent = await t.action(api.accounts.requestPasswordReset, { email: "ada@example.com" });
+      expect(sent).toEqual(existing);
+      await t.run(async (ctx: any) => {
+        expect(await ctx.db.query("passwordResets").collect()).toHaveLength(1);
+      });
+    } finally {
+      globalThis.fetch = oldFetch;
+      for (const key of ["STUDYPULSE_EMAIL_PROVIDER", "RESEND_API_KEY", "STUDYPULSE_EMAIL_FROM", "STUDYPULSE_APP_URL"]) {
+        if (oldEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = oldEnv[key];
+      }
+    }
+  });
+
+  test("email send timeout, auth pruning, guest email stick, create and material quotas", async () => {
+    const config = emailConfig({
+      RESEND_API_KEY: "test-resend-key",
+      STUDYPULSE_EMAIL_FROM: "StudyPulse <hello@example.com>",
+    });
+    await expect(sendEmail(config!, {
+      toEmail: "ada@example.com", ...verificationEmail("Ada", "https://example.com/verify"),
+    }, ((_url: string, init: any) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(new Error("aborted")));
+    })) as any, 10)).rejects.toThrow(/timed out/);
+
+    const t = convexTest(schema, modules);
+    const guest = await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", email: "first@example.com", isGuest: true });
+    expect(guest.email).toBe("first@example.com");
+    const stuck = await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", email: "second@example.com", isGuest: true });
+    expect(stuck.email).toBe("first@example.com");
+    await expect(t.mutation(api.identity.ensureGuest, { ...bola, name: "!!!", isGuest: true }))
+      .rejects.toThrow(/Name is required/);
+
+    for (let i = 0; i < 5; i++) {
+      await t.mutation(api.circles.createCircle, {
+        ...ada, code: `QTA00${i}`, course: "CHM101", topic: "Periodicity",
+        sharedTargetMinutes: 25, intensity: "steady",
+      });
+    }
+    await expect(t.mutation(api.circles.createCircle, {
+      ...ada, code: "QTA009", course: "CHM101", topic: "Periodicity",
+      sharedTargetMinutes: 25, intensity: "steady",
+    })).rejects.toThrow(/Too many circles created/);
+
+    const base: any = {
+      ...tunde, course: "CHM101", topic: "Periodicity", customTopic: "", style: "worked-example",
+      confidence: 3, energy: 3, sleep: 7, stress: 2, timeAvailable: 30, calendar: "", answers: {},
+    };
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    for (let i = 0; i < 21; i++) {
+      await t.mutation(api.study.saveDiagnostic, {
+        ...base, clientSavedAt: Date.now() + i,
+        material: { name: `n${i}.txt`, source: "paste", wordCount: 10, charCount: 60, contentHash: sha256Hex(`material-${i}`) },
+      });
+    }
+    const state = await t.query(api.study.getMyState, tunde);
+    expect(state.materials.length).toBeLessThanOrEqual(20);
+
+    await t.run(async (ctx: any) => {
+      const user = (await ctx.db.query("users").collect())[0];
+      await ctx.db.insert("authSessions", {
+        userId: user._id, tokenHash: "expired-session", createdAt: Date.now() - 10000,
+        expiresAt: Date.now() - 1000, lastSeenAt: Date.now() - 10000,
+      });
+      await ctx.db.insert("passwordResets", {
+        userId: user._id, tokenHash: "old-reset", createdAt: Date.now() - 8 * 86_400_000,
+        expiresAt: Date.now() - 8 * 86_400_000,
+      });
+      await ctx.db.insert("authAttempts", {
+        key: "old-attempt", kind: "login", count: 1,
+        windowStartedAt: Date.now() - 8 * 86_400_000, updatedAt: Date.now() - 8 * 86_400_000,
+      });
+    });
+    const pruned = await t.mutation(internal.accounts.pruneAuthData, {});
+    expect(pruned.deleted).toBeGreaterThanOrEqual(3);
+    await t.run(async (ctx: any) => {
+      expect((await ctx.db.query("authSessions").collect()).some((r: any) => r.tokenHash === "expired-session")).toBe(false);
+      expect((await ctx.db.query("passwordResets").collect()).some((r: any) => r.tokenHash === "old-reset")).toBe(false);
+      expect((await ctx.db.query("authAttempts").collect()).some((r: any) => r.key === "old-attempt")).toBe(false);
+    });
+  });
+
 
 });

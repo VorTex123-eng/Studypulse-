@@ -5,7 +5,7 @@ import { buildPlan, nextDifficulty, gapClosure } from '../lib/plan.js';
 const base = { topic: 'Integration by Parts', style: 'worked-example', confidence: 3, energy: 3, sleep: 7, stress: 2, timeAvailable: 60 };
 test('low energy shortens session and adds recovery', () => {
   const p = buildPlan({ ...base, energy: 1 });
-  assert.ok(p.minutes <= 20); assert.equal(p.intensity, 'light'); assert.ok(p.recovery);
+  assert.ok(p.minutes <= 20); assert.equal(p.intensity, 'gentle'); assert.ok(p.recovery);
 });
 test('high stress dials intensity down, burnout elevated', () => {
   const p = buildPlan({ ...base, stress: 5 });
@@ -117,10 +117,10 @@ test('plan follows diagnostic recommendation and student override wins', () => {
   assert.equal(advised.intensity, 'gentle');
   assert.equal(advised.difficultyStart, 1);
   const chosen = buildPlan({ ...base, diagnosticScore: 30, recommendedIntensity: 'gentle', intensityChoice: 'deep' });
-  assert.equal(chosen.intensity, 'deep');
-  assert.ok(chosen.why.some(w => w.includes('You chose deep')));
+  assert.equal(chosen.intensity, 'standard');
+  assert.ok(chosen.why.some(w => w.includes('Deep is not available at 30%')));
   const capped = buildPlan({ ...base, sleep: 4, stress: 5, diagnosticScore: 90, recommendedIntensity: 'deep', intensityChoice: 'deep', timeAvailable: 60 });
-  assert.equal(capped.intensity, 'deep');
+  assert.equal(capped.intensity, 'standard');
   assert.ok(capped.minutes <= 20);
   assert.ok(capped.why.some(w => w.includes('Capped at')));
   assert.notEqual(diagnosticSignature({ course: 'CHM101' }), diagnosticSignature({ course: 'MTH101' }));

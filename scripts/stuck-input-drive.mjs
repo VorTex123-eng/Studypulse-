@@ -94,7 +94,7 @@ try {
   await page.getByLabel('Stuck? Type or paste the exact part').fill('What is quantum tunnelling in this topic?');
   await page.getByRole('button', { name: 'Explain this' }).click();
   await page.waitForFunction(() => document.body.textContent.includes('does not cover this yet'), null, { timeout: 10000 });
-  check('insufficient material is honest', (await page.locator('body').innerText()).includes('Add that part to your material in Diagnostic'));
+  check('insufficient material is honest', (await page.locator('body').innerText()).includes('Add that part or choose another material'));
 
   await page.evaluate(() => {
     const s = JSON.parse(localStorage.getItem('studypulse-v2'));
