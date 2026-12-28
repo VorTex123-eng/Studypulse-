@@ -701,4 +701,94 @@ describe("StudyPulse Convex Phase 1", () => {
     expect(circle.circle.sharedMaterialText).toContain("Ionisation energy");
     expect(circle.circle.sharedMaterialName).toBe("New notes");
   });
+  test("account deletion needs password, transfers admin circle, deletes solo circle and all owned data", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(api.identity.ensureGuest, { ...ada, name: "Ada", isGuest: true });
+    await t.mutation(api.identity.ensureGuest, { ...tunde, name: "Tunde", isGuest: true });
+    // Ada admins a shared circle and a solo circle, and joins Tunde's.
+    await t.mutation(api.circles.createCircle, { ...ada, code: "DEL123", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...tunde, code: "DEL123" });
+    await t.mutation(api.circles.createCircle, { ...ada, code: "SOLO12", course: "CHM101", topic: "Periodicity", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.createCircle, { ...tunde, code: "TUN123", course: "MTH101", topic: "Integration", sharedTargetMinutes: 25, intensity: "steady" });
+    await t.mutation(api.circles.joinCircle, { ...ada, code: "TUN123" });
+    await t.mutation(api.circles.sendMessage, { ...ada, code: "DEL123", kind: "chat", text: "Ada message to delete" });
+    await t.mutation(api.circles.sendMessage, { ...tunde, code: "DEL123", kind: "chat", text: "Tunde message stays" });
+    const adaPost = await t.mutation(api.board.addResource, { ...ada, code: "DEL123", kind: "note", title: "Ada post", topic: "Periodicity" });
+    const tundePost = await t.mutation(api.board.addResource, { ...tunde, code: "DEL123", kind: "note", title: "Tunde post", topic: "Periodicity" });
+    await t.mutation(api.board.markResource, { ...ada, resourceId: tundePost.id, kind: "helpful" });
+    await t.mutation(api.study.saveDiagnostic, {
+      ...ada, course: "CHM101", topic: "Periodicity", customTopic: "", style: "worked-example",
+      confidence: 3, energy: 3, sleep: 7, stress: 2, timeAvailable: 30, calendar: "",
+      answers: {}, scoreBefore: 50,
+      plan: { minutes: 25, intensity: "steady", gapFocus: "weak parts", recovery: null, why: ["Fits today."], topic: "Periodicity", style: "worked-example", difficultyStart: 1, burnoutRisk: "low" },
+      material: { name: "notes.txt", source: "paste", wordCount: 10, charCount: 60, contentHash: sha256Hex("delete me notes") },
+    });
+    await t.mutation(api.study.completeSession, {
+      ...ada, code: "DEL123", clientSessionId: "del-1", course: "CHM101", topic: "Periodicity",
+      minutes: 20, correct: 3, answered: 4, score: 75, energy: 3, stress: 2,
+      fuzzy: "", reflection: "Clearer", completedAt: Date.now(),
+    });
+    const signedUp = await t.action(api.accounts.signUp, {
+      ...ada, name: "Ada", email: "ada@example.com", password: "CircleFocus!42", materialSync: true,
+    });
+    const adaId = signedUp.user.id;
+    const second = await t.action(api.accounts.logIn, { email: "ada@example.com", password: "CircleFocus!42" });
+
+    // Wrong password deletes nothing.
+    await expect(t.action(api.accounts.deleteAccount, {
+      sessionToken: signedUp.sessionToken, password: "WrongFocus!42",
+    })).rejects.toThrow(/not deleted/);
+    await expect(t.query(api.study.getMyState, { sessionToken: signedUp.sessionToken })).resolves.toBeTruthy();
+
+    const deleted = await t.action(api.accounts.deleteAccount, {
+      sessionToken: signedUp.sessionToken, password: "CircleFocus!42",
+    });
+    expect(deleted.deleted).toBe(true);
+    expect(deleted.circlesTransferred).toBe(1);
+    expect(deleted.circlesDeleted).toBe(1);
+
+    // Every session is dead and the account cannot sign in again.
+    await expect(t.query(api.study.getMyState, { sessionToken: signedUp.sessionToken })).rejects.toThrow(/session has expired/);
+    await expect(t.query(api.study.getMyState, { sessionToken: second.sessionToken })).rejects.toThrow(/session has expired/);
+    await expect(t.action(api.accounts.logIn, { email: "ada@example.com", password: "CircleFocus!42" }))
+      .rejects.toThrow(/Email or password is incorrect/);
+
+    // Shared circle survives under Tunde, without Ada or her content.
+    const circle = await t.query(api.circles.getCircle, { ...tunde, code: "DEL123" });
+    expect(circle.members.map((member: any) => member.name)).toEqual(["Tunde"]);
+    expect(circle.members[0].isAdmin).toBe(true);
+    expect(circle.messages.some((message: any) => message.text.includes("Ada message"))).toBe(false);
+    expect(circle.messages.some((message: any) => message.text.includes("Tunde message"))).toBe(true);
+    expect(circle.resources.map((resource: any) => resource.title)).toEqual(["Tunde post"]);
+    expect(circle.resources[0].helpfulCount).toBe(0);
+    // Solo circle is gone, Tunde's own circle lost only Ada's membership.
+    await expect(t.query(api.circles.getCircle, { ...tunde, code: "SOLO12" })).rejects.toThrow(/Join this circle first|Circle code was not found/);
+    const tundeCircle = await t.query(api.circles.getCircle, { ...tunde, code: "TUN123" });
+    expect(tundeCircle.members.map((member: any) => member.name)).toEqual(["Tunde"]);
+
+    // No owned rows remain anywhere.
+    await t.run(async (ctx: any) => {
+      expect(await ctx.db.get(adaId)).toBeNull();
+      for (const table of ["authSessions", "passwordResets", "emailVerifications", "diagnostics", "materials", "sessions", "progress", "circleMembers", "presence"]) {
+        const rows = await ctx.db.query(table).collect();
+        expect(rows.filter((row: any) => row.userId === adaId)).toEqual([]);
+      }
+      const messages = await ctx.db.query("messages").collect();
+      expect(messages.filter((row: any) => row.userId === adaId || row.targetUserId === adaId)).toEqual([]);
+      const resources = await ctx.db.query("resources").collect();
+      expect(resources.filter((row: any) => row.ownerId === adaId)).toEqual([]);
+      const circles = await ctx.db.query("circles").collect();
+      expect(circles.filter((row: any) => row.ownerId === adaId)).toEqual([]);
+      expect(circles.map((row: any) => row.code).sort()).toEqual(["DEL123", "TUN123"]);
+    });
+
+    // The email is free again for a fresh account.
+    const again = await t.action(api.accounts.signUp, {
+      guestId: "guest_ada_again_1234", guestToken: "ada-again-token-1234567890-abcdefgh",
+      name: "Ada", email: "ada@example.com", password: "CircleFocus!42",
+    });
+    expect(again.user.email).toBe("ada@example.com");
+    expect(again.user.id).not.toBe(adaId);
+  });
+
 });

@@ -803,3 +803,191 @@ export const changePassword = action({
     return { updated: true, message: "Password changed. Other devices were signed out." };
   },
 });
+
+// --- Account deletion ----------------------------------------------------
+// Password-confirmed, one transaction. Deletes the account row, every
+// session and token, diagnostic, material, sessions and progress,
+// memberships, presence, own messages and board posts, marks,
+// notifications, activity, reactions, reports and blocks. Circles the
+// account admins transfer to the longest-standing other member; a
+// circle with nobody else, or an archived owned circle, is deleted
+// fully. Shared material from the deleted account is cleared.
+async function deleteIndexed(ctx: any, table: string, index: string, field: string, value: any) {
+  const rows = await ctx.db.query(table).withIndex(index, (q: any) => q.eq(field, value)).collect();
+  for (const row of rows) await ctx.db.delete(row._id);
+  return rows.length;
+}
+
+async function deleteCircleFully(ctx: any, circleId: string) {
+  const resources = await ctx.db.query("resources").withIndex("by_circleId", (q: any) => q.eq("circleId", circleId)).collect();
+  for (const resource of resources) {
+    await deleteIndexed(ctx, "resourceMarks", "by_resourceId", "resourceId", resource._id);
+    await ctx.db.delete(resource._id);
+  }
+  await deleteIndexed(ctx, "messages", "by_circleId", "circleId", circleId);
+  await deleteIndexed(ctx, "notifications", "by_circleId_and_createdAt", "circleId", circleId);
+  await deleteIndexed(ctx, "activity", "by_circleId_and_createdAt", "circleId", circleId);
+  await deleteIndexed(ctx, "reactions", "by_circleId_and_createdAt", "circleId", circleId);
+  await deleteIndexed(ctx, "reports", "by_circleId_and_createdAt", "circleId", circleId);
+  await deleteIndexed(ctx, "circleMembers", "by_circleId", "circleId", circleId);
+  await deleteIndexed(ctx, "presence", "by_circleId", "circleId", circleId);
+  await ctx.db.delete(circleId);
+}
+
+export const deleteAccountData = internalMutation({
+  args: { userId: v.id("users") },
+  handler: async (ctx: any, args: any) => {
+    const user = await ctx.db.get(args.userId);
+    if (!user || !user.passwordHash) throw new ConvexError("Your session has expired. Sign in again");
+    const now = Date.now();
+    let circlesTransferred = 0;
+    let circlesDeleted = 0;
+
+    // Owned circles first, while memberships still say who remains.
+    const ownedCircles = await ctx.db.query("circles").withIndex("by_ownerId", (q: any) => q.eq("ownerId", user._id)).collect();
+    const deletedCircleIds = new Set<string>();
+    for (const circle of ownedCircles) {
+      const members = await ctx.db.query("circleMembers").withIndex("by_circleId", (q: any) => q.eq("circleId", circle._id)).collect();
+      const others = members
+        .filter((member: any) => member.userId !== user._id)
+        .sort((a: any, b: any) => a.joinedAt - b.joinedAt);
+      if (circle.archivedAt || !others.length) {
+        await deleteCircleFully(ctx, circle._id);
+        deletedCircleIds.add(circle._id);
+        circlesDeleted += 1;
+        continue;
+      }
+      const nextAdmin = others[0];
+      await ctx.db.patch(nextAdmin._id, { role: "owner" });
+      await ctx.db.patch(circle._id, {
+        ownerId: nextAdmin.userId,
+        ...(circle.sharedMaterialBy === user._id
+          ? { sharedMaterialText: null, sharedMaterialName: null, sharedMaterialBy: null, sharedMaterialAt: null, sharedMaterialState: "off" }
+          : {}),
+        ...(circle.startTogetherBy === user._id
+          ? { startTogetherAt: null, startTogetherBy: null, circleSessionState: "idle" }
+          : {}),
+        ...(circle.circleSessionEndedBy === user._id ? { circleSessionEndedBy: null } : {}),
+        updatedAt: now,
+      });
+      circlesTransferred += 1;
+    }
+
+    // Any other circle still pointing at this account for shared
+    // material or a countdown loses that reference, nothing else.
+    const allCircles = await ctx.db.query("circles").collect();
+    for (const circle of allCircles) {
+      if (deletedCircleIds.has(circle._id) || circle.ownerId === user._id) continue;
+      const patch: any = {};
+      if (circle.sharedMaterialBy === user._id) {
+        patch.sharedMaterialText = null; patch.sharedMaterialName = null;
+        patch.sharedMaterialBy = null; patch.sharedMaterialAt = null;
+        patch.sharedMaterialState = "off";
+      }
+      if (circle.startTogetherBy === user._id) {
+        patch.startTogetherAt = null; patch.startTogetherBy = null;
+        patch.circleSessionState = "idle";
+      }
+      if (circle.circleSessionEndedBy === user._id) patch.circleSessionEndedBy = null;
+      if (Object.keys(patch).length) await ctx.db.patch(circle._id, { ...patch, updatedAt: now });
+    }
+
+    // Own board posts go, with every mark on them. Marks this account
+    // left on other people's posts go too, and helpful counts follow.
+    const ownResources = await ctx.db.query("resources").withIndex("by_ownerId", (q: any) => q.eq("ownerId", user._id)).collect();
+    const ownResourceIds = new Set(ownResources.map((row: any) => row._id));
+    for (const resource of ownResources) {
+      if (resource.circleId && deletedCircleIds.has(resource.circleId)) continue;
+      await deleteIndexed(ctx, "resourceMarks", "by_resourceId", "resourceId", resource._id);
+      await ctx.db.delete(resource._id);
+    }
+    const ownMarks = await ctx.db.query("resourceMarks").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).collect();
+    for (const mark of ownMarks) {
+      if (ownResourceIds.has(mark.resourceId)) continue;
+      if (mark.kind === "helpful") {
+        const resource = await ctx.db.get(mark.resourceId);
+        if (resource) {
+          await ctx.db.patch(resource._id, {
+            helpfulCount: Math.max(0, resource.helpfulCount - 1), updatedAt: now,
+          });
+        }
+      }
+      await ctx.db.delete(mark._id);
+    }
+
+    // Own messages, plus reactions anyone left on them.
+    const ownMessages = await ctx.db.query("messages").withIndex("by_userId_and_createdAt", (q: any) => q.eq("userId", user._id)).collect();
+    for (const message of ownMessages) {
+      await deleteIndexed(ctx, "reactions", "by_targetId", "targetId", message._id);
+      await ctx.db.delete(message._id);
+    }
+    await deleteIndexed(ctx, "messages", "by_targetUserId", "targetUserId", user._id);
+
+    await deleteIndexed(ctx, "notifications", "by_fromUserId_and_createdAt", "fromUserId", user._id);
+    await deleteIndexed(ctx, "notifications", "by_toUserId_and_createdAt", "toUserId", user._id);
+    await deleteIndexed(ctx, "activity", "by_userId", "userId", user._id);
+    await deleteIndexed(ctx, "reactions", "by_userId", "userId", user._id);
+    await deleteIndexed(ctx, "reports", "by_reporterId", "reporterId", user._id);
+    await deleteIndexed(ctx, "reports", "by_reportedUserId", "reportedUserId", user._id);
+    await deleteIndexed(ctx, "blocks", "by_blockerId", "blockerId", user._id);
+    await deleteIndexed(ctx, "blocks", "by_blockedUserId", "blockedUserId", user._id);
+    await deleteIndexed(ctx, "circleMembers", "by_userId", "userId", user._id);
+    await deleteIndexed(ctx, "presence", "by_userId", "userId", user._id);
+
+    await deleteIndexed(ctx, "diagnostics", "by_userId", "userId", user._id);
+    const materials = await ctx.db.query("materials").withIndex("by_userId", (q: any) => q.eq("userId", user._id)).collect();
+    for (const material of materials) {
+      if (material.storageId) {
+        try { await ctx.storage.delete(material.storageId); } catch {}
+      }
+      await ctx.db.delete(material._id);
+    }
+    await deleteIndexed(ctx, "sessions", "by_userId", "userId", user._id);
+    await deleteIndexed(ctx, "progress", "by_userId", "userId", user._id);
+    await deleteIndexed(ctx, "authSessions", "by_userId", "userId", user._id);
+    await deleteIndexed(ctx, "passwordResets", "by_userId", "userId", user._id);
+    await deleteIndexed(ctx, "emailVerifications", "by_userId", "userId", user._id);
+    if (user.email) {
+      for (const kind of ["signup", "login", "reset", "verify-resend", "delete-account"]) {
+        const key = attemptKey(kind, user.email);
+        const row = await ctx.db.query("authAttempts")
+          .withIndex("by_key_and_kind", (q: any) => q.eq("key", key).eq("kind", kind))
+          .unique();
+        if (row) await ctx.db.delete(row._id);
+      }
+    }
+    await ctx.db.delete(user._id);
+    return { deleted: true, circlesTransferred, circlesDeleted };
+  },
+});
+
+export const deleteAccount = action({
+  args: { sessionToken: v.string(), password: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const account = await ctx.runQuery(internal.accounts.getSessionAccount, {
+      sessionTokenHash: sessionTokenHash(args.sessionToken),
+    });
+    if (!account) throw new ConvexError("Your session has expired. Sign in again");
+    const key = attemptKey("delete-account", account.email);
+    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "delete-account" });
+    const candidate = await derivePassword(
+      String(args.password || ""),
+      account.passwordSalt,
+      account.passwordIterations,
+    );
+    if (!constantTimeEqual(candidate, account.passwordHash)) {
+      await ctx.runMutation(internal.accounts.recordAttempt, {
+        key, kind: "delete-account", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: false,
+      });
+      throw new ConvexError("Password is incorrect. Your account was not deleted");
+    }
+    await ctx.runMutation(internal.accounts.recordAttempt, {
+      key, kind: "delete-account", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: true,
+    });
+    const result = await ctx.runMutation(internal.accounts.deleteAccountData, { userId: account.id });
+    return {
+      ...result,
+      message: "Account deleted. Your StudyPulse data is gone from the server.",
+    };
+  },
+});

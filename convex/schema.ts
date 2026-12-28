@@ -196,7 +196,8 @@ export default defineSchema({
   })
     .index("by_circleId", ["circleId"])
     .index("by_circleId_and_createdAt", ["circleId", "createdAt"])
-    .index("by_userId_and_createdAt", ["userId", "createdAt"]),
+    .index("by_userId_and_createdAt", ["userId", "createdAt"])
+    .index("by_targetUserId", ["targetUserId"]),
 
   resources: defineTable({
     circleId: v.optional(v.id("circles")),
@@ -221,6 +222,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_resourceId", ["resourceId"])
+    .index("by_userId", ["userId"])
     .index("by_resourceId_and_userId_and_kind", ["resourceId", "userId", "kind"]),
 
   notifications: defineTable({
@@ -232,17 +234,23 @@ export default defineSchema({
     .index("by_fromUserId_and_createdAt", ["fromUserId", "createdAt"]),
   activity: defineTable({
     circleId: v.id("circles"), userId: v.id("users"), kind: v.string(), text: v.string(), createdAt: v.number(),
-  }).index("by_circleId_and_createdAt", ["circleId", "createdAt"]),
+  }).index("by_circleId_and_createdAt", ["circleId", "createdAt"])
+    .index("by_userId", ["userId"]),
   reactions: defineTable({
     circleId: v.id("circles"), userId: v.id("users"), targetType: v.string(), targetId: v.string(), emoji: v.string(), createdAt: v.number(),
   }).index("by_circleId_and_createdAt", ["circleId", "createdAt"])
-    .index("by_circleId_and_targetId", ["circleId", "targetId"]),
+    .index("by_circleId_and_targetId", ["circleId", "targetId"])
+    .index("by_userId", ["userId"])
+    .index("by_targetId", ["targetId"]),
   reports: defineTable({
     circleId: v.id("circles"), reporterId: v.id("users"), reportedUserId: v.id("users"), reason: v.string(), createdAt: v.number(),
-  }).index("by_circleId_and_createdAt", ["circleId", "createdAt"]),
+  }).index("by_circleId_and_createdAt", ["circleId", "createdAt"])
+    .index("by_reporterId", ["reporterId"])
+    .index("by_reportedUserId", ["reportedUserId"]),
   blocks: defineTable({
     blockerId: v.id("users"), blockedUserId: v.id("users"), createdAt: v.number(),
   }).index("by_blockerId", ["blockerId"])
+    .index("by_blockedUserId", ["blockedUserId"])
     .index("by_blockerId_and_blockedUserId", ["blockerId", "blockedUserId"]),
   diagnostics: defineTable({
     userId: v.id("users"),

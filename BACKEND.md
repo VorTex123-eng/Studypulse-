@@ -223,6 +223,13 @@ logs or the client.
   banner (hidden for a day after dismissal) and the settings resend
   button. Existing accounts from before verification simply start
   unverified and can confirm whenever.
+- Confirmation syncs instantly across devices. While unverified, each
+  signed-in device subscribes to the reactive `study:getMyState` query
+  (polling the same query if the subscription cannot start), so
+  confirming on a phone clears the banner on the laptop with no
+  refresh. An account page that was waiting shows Email confirmed,
+  then moves to Today by itself. A settings page loaded already
+  verified stays put.
 - Reset tokens are random 32-byte values, stored hashed in
   `passwordResets`, single use, 30-minute expiry, 3 requests per
   email per hour. The reset link lands on
@@ -230,6 +237,20 @@ logs or the client.
   because it proves mailbox control.
 - With no provider configured, no token is created and the UI says
   plainly that no email was sent. Nothing is faked.
+
+### Account deletion
+
+Account settings has a danger zone. Deletion needs the account
+password plus typing DELETE, and wrong-password attempts are rate
+limited. `accounts:deleteAccount` verifies the password, then one
+internal mutation deletes the user row, all sessions and tokens,
+diagnostic, material, sessions, progress, memberships, presence, own
+messages and board posts, marks, notifications, activity, reactions,
+reports and blocks. Circles the account admins transfer to the
+longest-standing other member with shared material cleared; a solo or
+archived owned circle is deleted fully. The device clears its local
+copy and lands signed out. This needs a Convex sync before the live
+frontend can call it; until then the UI says so and deletes nothing.
 
 To turn sending on, set these environment variables on the Convex
 deployment `lovely-platypus-943` (Convex dashboard, project

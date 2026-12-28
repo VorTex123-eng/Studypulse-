@@ -277,10 +277,10 @@ try {
   await page1.evaluate(() => window.scrollTo(0, 0));
   await page1.screenshot({ path: `${out}/account-verify-mobile.png` });
   await page1.getByRole('button', { name: 'Confirm my email' }).click();
-  await page1.getByText('Email confirmed. Thanks, your account is fully set up.').waitFor({ timeout: 10000 });
-  check('verify link confirms on explicit tap', store.emailVerified === true);
-  await page1.getByRole('link', { name: 'Continue to StudyPulse' }).click();
-  await page1.waitForURL(/today\.html/, { timeout: 10000 });
+  await page1.getByText('Taking you to Today').waitFor({ timeout: 10000 });
+  check('verify link confirms on explicit tap and shows confirmed state', store.emailVerified === true);
+  await page1.waitForURL(/\/today\.html($|\?)/, { timeout: 10000 });
+  check('confirmed account page redirects to Today by itself', true);
   await page1.waitForTimeout(600);
   check('banner is gone after confirmation',
     await page1.locator('.email-verify-banner').count() === 0);

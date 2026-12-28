@@ -22,6 +22,7 @@ export default function AccountPanel({
   onGuest,
   onToggleMaterialSync,
   onChangePassword,
+  onDeleteAccount,
   onSignOut,
   onModeChange,
 }) {
@@ -31,6 +32,8 @@ export default function AccountPanel({
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [materialSync, setMaterialSync] = useState(Boolean(profile?.materialSync));
   const [busy, setBusy] = useState('');
@@ -167,6 +170,18 @@ export default function AccountPanel({
     });
   }
 
+  async function submitDeleteAccount(event) {
+    event.preventDefault();
+    if (!deletePassword) { setMsg('Add your password to confirm deletion.'); setMsgKind('error'); return; }
+    if (deleteConfirm.trim() !== 'DELETE') { setMsg('Type DELETE exactly to confirm. Nothing was deleted.'); setMsgKind('error'); return; }
+    await run('delete', async () => {
+      const message = await onDeleteAccount({ password: deletePassword });
+      setDeletePassword('');
+      setDeleteConfirm('');
+      return message;
+    });
+  }
+
   const passwordField = (label, value, setValue, autoComplete) => (
     <>
       <label htmlFor={`${idPrefix}-${label.replace(/\s+/g, '-').toLowerCase()}`}>{label}</label>
@@ -242,7 +257,7 @@ export default function AccountPanel({
           <b>Account active</b>
           <span>{profile.email}</span>
           {expiry && <span>Signed in on this device until {expiry}, unless you sign out.</span>}
-          <span>{profile.emailVerified ? 'Email confirmed.' : 'Email not confirmed yet. You can keep using StudyPulse, this only proves the email is yours.'}</span>
+          <span>{profile.emailVerified ? 'Email confirmed.' : 'Email not confirmed yet. You can keep using StudyPulse, this only proves the email is yours. Confirm on any device and this page updates by itself, no refresh needed.'}</span>
         </div>
         {!profile.emailVerified && (
           <button
@@ -279,6 +294,34 @@ export default function AccountPanel({
             {checksList}
             <button className="btn lime" type="submit" disabled={Boolean(busy)}>
               {busy === 'change' ? 'Changing…' : 'Change password'}
+            </button>
+          </form>
+        </details>
+        <details className="account-details account-danger">
+          <summary>Delete account</summary>
+          <p className="muted small">
+            This deletes your account sign-in, diagnostic, synced material, sessions and progress,
+            circle memberships, and your messages and board posts. Circles you admin pass to the
+            longest-standing other member. A circle with only you is deleted. Other members keep
+            their own work. This cannot be undone.
+          </p>
+          <form onSubmit={submitDeleteAccount}>
+            {passwordField('Password to confirm deletion', deletePassword, setDeletePassword, 'current-password')}
+            <label htmlFor={`${idPrefix}-delete-confirm`}>Type DELETE to confirm</label>
+            <input
+              id={`${idPrefix}-delete-confirm`}
+              autoComplete="off"
+              placeholder="DELETE"
+              value={deleteConfirm}
+              onChange={event => setDeleteConfirm(event.target.value)}
+              required
+            />
+            <button
+              className="btn account-delete-btn"
+              type="submit"
+              disabled={Boolean(busy) || !deletePassword || deleteConfirm.trim() !== 'DELETE'}
+            >
+              {busy === 'delete' ? 'Deleting account…' : 'Delete my account permanently'}
             </button>
           </form>
         </details>

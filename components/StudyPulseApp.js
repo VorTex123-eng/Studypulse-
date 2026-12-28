@@ -15,6 +15,7 @@ import { sessionFocus } from '../lib/focus.js';
 import { circleMaterialStatus } from '../lib/circleMaterial.js';
 import { appendSessionOnce, circleCompletionSummary, needsEarlyFinishConfirm, shouldPromptAtTimeUp } from '../lib/circleFinish.js';
 import { freshIslandNotifications, notificationLabel, readSeenNotificationIds, rememberSeenNotificationIds } from '../lib/notifications.js';
+import { EMAIL_CONFIRMED_DELAY_MS, EMAIL_CONFIRMED_REDIRECT, serverEmailConfirmed, shouldShowEmailConfirmed } from '../lib/emailVerification.js';
 
 const KEY = 'studypulse-v2';
 const OLD_KEY = 'studypulse-v1';
@@ -85,6 +86,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [resetToken, setResetToken] = useState('');
   const [verifyToken, setVerifyToken] = useState('');
   const [emailBannerDismissed, setEmailBannerDismissed] = useState(false);
+  const [emailJustConfirmed, setEmailJustConfirmed] = useState(false);
   const [accountRoute, setAccountRoute] = useState({ mode: 'create', next: '', join: '', resetToken: '', verifyToken: '' });
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
@@ -245,6 +247,83 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       ));
     } catch { setEmailBannerDismissed(false); }
   }, [loaded, s.profile?.account, s.profile?.email, s.profile?.emailVerified]);
+  // Instant confirmation sync: while this account is unverified, listen
+  // to the reactive account state. Confirming the link on another
+  // device flips emailVerified here with no refresh, so the reminder
+  // banner clears on every page. If the subscription cannot start,
+  // poll the same query and re-check on focus instead. Unverified use
+  // stays fully open; this only watches for the confirmed flip.
+  const unverifiedAccountSeenRef = useRef(false);
+  const emailConfirmHandledRef = useRef(false);
+  useEffect(() => {
+    if (loaded && s.profile?.account && !s.profile.emailVerified) {
+      unverifiedAccountSeenRef.current = true;
+      emailConfirmHandledRef.current = false;
+    }
+  }, [loaded, s.profile?.account, s.profile?.email, s.profile?.emailVerified]);
+  useEffect(() => {
+    if (!loaded || !s.profile?.account || s.profile.emailVerified || !backendEnabled() || !hasAccountSession()) return undefined;
+    let cancelled = false;
+    let unsubscribe = null;
+    let pollIv = null;
+    const applyServer = (server) => {
+      if (cancelled || !serverEmailConfirmed(server, stateRef.current.profile)) return;
+      const nextState = {
+        ...stateRef.current,
+        profile: { ...stateRef.current.profile, emailVerified: true },
+      };
+      setS(nextState);
+      persistState(nextState);
+      setEmailBannerDismissed(false);
+      try { localStorage.removeItem(EMAIL_BANNER_KEY); } catch {}
+    };
+    const pollOnce = async () => {
+      try { applyServer(await backendQuery('study:getMyState')); } catch {}
+    };
+    const startPolling = () => {
+      if (pollIv) return;
+      pollOnce();
+      pollIv = setInterval(pollOnce, 3000);
+    };
+    subscribeBackend('study:getMyState', {}, applyServer, () => startPolling())
+      .then(fn => { if (cancelled) fn?.(); else unsubscribe = fn; })
+      .catch(() => startPolling());
+    const onVisible = () => { if (document.visibilityState === 'visible') pollOnce(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+      if (pollIv) clearInterval(pollIv);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, s.profile?.account, s.profile?.email, s.profile?.emailVerified]);
+  // Account page waiting state: the moment this device sees the flip
+  // from unverified to verified (another device confirmed, this device
+  // tapped the link, or a stale page caught up), say so plainly, then
+  // move to Today. A settings page that loads already verified stays.
+  useEffect(() => {
+    if (!loaded) return undefined;
+    if (shouldShowEmailConfirmed({
+      section,
+      profile: s.profile,
+      wasUnverified: unverifiedAccountSeenRef.current,
+      handled: emailConfirmHandledRef.current,
+    })) {
+      emailConfirmHandledRef.current = true;
+      setEmailJustConfirmed(true);
+      const t = setTimeout(() => {
+        persistState(stateRef.current);
+        intentionalNavRef.current = EMAIL_CONFIRMED_REDIRECT;
+        window.location.assign(EMAIL_CONFIRMED_REDIRECT);
+      }, EMAIL_CONFIRMED_DELAY_MS);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, section, s.profile?.account, s.profile?.emailVerified]);
   useEffect(() => { document.title = PAGE_TITLES[section] || 'StudyPulse'; }, [section]);
   useEffect(() => {
     const onPageShow = (event) => { if (event.persisted) window.location.reload(); };
@@ -1046,6 +1125,42 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     }
   }
 
+  async function handleDeleteAccount({ password }) {
+    const session = getAccountSession();
+    if (!session) throw new Error('Your session has expired. Sign in again.');
+    try {
+      await backendAction('accounts:deleteAccount', {
+        sessionToken: session.token,
+        password,
+      });
+    } catch (error) {
+      if (functionMissing(error)) {
+        throw new Error('Account deletion needs the updated live backend. Run the Convex sync, then try again. Nothing was deleted.');
+      }
+      throw accountError(error, 'Account could not be deleted just now. Nothing was deleted. Try again.');
+    }
+    // Server data is gone. Clear this device fully and land on the
+    // landing page signed out, with no local copy left behind.
+    clearAccountSession();
+    clearDeviceIdentityKeys();
+    clearPendingJoin();
+    try {
+      localStorage.removeItem(KEY);
+      localStorage.removeItem(OLD_KEY);
+      localStorage.removeItem(EMAIL_BANNER_KEY);
+      localStorage.removeItem(RUNTIME_KEY);
+      localStorage.removeItem(ISLAND_SEEN_KEY);
+    } catch {}
+    setS(freshState());
+    setMembers([]); setMessages([]); setServerResources([]); setCircleData(null);
+    setTimer(null); setSessionActive(false); setSessionMode('solo'); sessionModeRef.current = 'solo';
+    setCircleFinished(false); finishedRef.current = false; setCircleCompletion(null); setCircleTimeUpPrompt(false);
+    setNavOpen(false);
+    intentionalNavRef.current = '/index.html';
+    window.location.assign('/index.html');
+    return 'Account deleted. Your StudyPulse data is gone.';
+  }
+
   function signInGuest() {
     const profile = { name: 'Guest student', email: '', guest: true, account: false, createdAt: Date.now() };
     const namedData = s.lastProfileName && s.lastProfileName !== 'Guest student';
@@ -1814,6 +1929,14 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         <div className="top-context">{s.profile ? <><b>{section === 'account' ? 'Account' : SECTION_IDS.includes(section) ? section[0].toUpperCase() + section.slice(1) : (s.course || 'StudyPulse')}</b><span>{s.course || 'StudyPulse'}{topic ? ` · ${topic}` : ''}</span></> : <><b>Welcome</b><span>Your study circle</span></>}</div>
         {s.profile && <div className="top-avatar" aria-label={`${s.profile.name}${s.profile.guest ? ', guest' : ''}`}>{s.profile.name[0]}</div>}
       </div></header>
+      {emailJustConfirmed && section === 'account' && (
+        <div className="wrap email-verify-banner email-confirmed-banner" role="status" aria-live="polite">
+          <div>
+            <b>Email confirmed.</b>
+            <span>Your account is fully set up. Taking you to Today…</span>
+          </div>
+        </div>
+      )}
       {s.profile?.account && !s.profile.emailVerified && !emailBannerDismissed
         && section !== 'account' && section !== 'landing' && (
         <div className="wrap email-verify-banner" role="status">
@@ -2017,6 +2140,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       onResendVerification: handleResendVerification,
       onToggleMaterialSync: handleToggleMaterialSync,
       onChangePassword: handleChangePassword,
+      onDeleteAccount: handleDeleteAccount,
       onSignOut: signOut,
     },
   };

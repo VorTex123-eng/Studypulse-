@@ -20,6 +20,11 @@ import {
   parseAccountRoute,
   safeReturnPath,
 } from '../lib/accountRoute.js';
+import {
+  EMAIL_CONFIRMED_REDIRECT,
+  serverEmailConfirmed,
+  shouldShowEmailConfirmed,
+} from '../lib/emailVerification.js';
 
 test('email normalization and validation', () => {
   assert.equal(normalizeEmail('  Ada@Example.COM '), 'ada@example.com');
@@ -110,6 +115,56 @@ test('unverified banner and resend live outside the drawer form', async () => {
   assert.match(app, /accounts:verifyEmail/);
   assert.match(panel, /Send confirmation email/);
   assert.match(panel, /Confirm my email/);
+  assert.doesNotMatch(panel, /—/);
+});
+
+test('confirmation on another device is recognised only for the same account', () => {
+  const profile = { account: true, email: 'ada@example.com', emailVerified: false };
+  const server = { user: { account: true, email: 'ADA@example.com', emailVerified: true } };
+  assert.equal(serverEmailConfirmed(server, profile), true);
+  assert.equal(serverEmailConfirmed({ user: { account: true, email: 'other@example.com', emailVerified: true } }, profile), false);
+  assert.equal(serverEmailConfirmed({ user: { account: true, email: 'ada@example.com', emailVerified: false } }, profile), false);
+  assert.equal(serverEmailConfirmed(server, { ...profile, emailVerified: true }), false);
+  assert.equal(serverEmailConfirmed(server, { account: false, email: 'ada@example.com', emailVerified: false }), false);
+  assert.equal(serverEmailConfirmed(null, profile), false);
+});
+
+test('account page shows confirmed and redirects only on the unverified to verified flip', async () => {
+  const verified = { account: true, email: 'ada@example.com', emailVerified: true };
+  assert.equal(EMAIL_CONFIRMED_REDIRECT, '/today.html');
+  assert.equal(shouldShowEmailConfirmed({ section: 'account', profile: verified, wasUnverified: true, handled: false }), true);
+  // Settings loaded already verified: stay put, no surprise redirect.
+  assert.equal(shouldShowEmailConfirmed({ section: 'account', profile: verified, wasUnverified: false, handled: false }), false);
+  // Other pages only clear the banner, they never redirect.
+  assert.equal(shouldShowEmailConfirmed({ section: 'today', profile: verified, wasUnverified: true, handled: false }), false);
+  assert.equal(shouldShowEmailConfirmed({ section: 'account', profile: verified, wasUnverified: true, handled: true }), false);
+  assert.equal(shouldShowEmailConfirmed({ section: 'account', profile: { ...verified, emailVerified: false }, wasUnverified: true, handled: false }), false);
+
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../components/StudyPulseApp.js', import.meta.url), 'utf8');
+  // Live subscription while unverified, poll fallback, confirmed state.
+  assert.match(app, /subscribeBackend\('study:getMyState'/);
+  assert.match(app, /serverEmailConfirmed\(server, stateRef\.current\.profile\)/);
+  assert.match(app, /email-confirmed-banner/);
+  assert.match(app, /Email confirmed\./);
+  assert.match(app, /Taking you to Today/);
+  // Resend limits and unverified full use are untouched.
+  assert.match(app, /accounts:resendVerificationEmail/);
+  assert.match(app, /Nothing is locked/);
+});
+
+test('account deletion danger zone needs password and typed DELETE', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../components/StudyPulseApp.js', import.meta.url), 'utf8');
+  const panel = await readFile(new URL('../components/AccountPanel.js', import.meta.url), 'utf8');
+  assert.match(panel, /account-danger/);
+  assert.match(panel, /Delete my account permanently/);
+  assert.match(panel, /Type DELETE to confirm/);
+  assert.match(panel, /longest-standing other member/);
+  assert.match(panel, /This cannot be undone/);
+  assert.match(app, /accounts:deleteAccount/);
+  assert.match(app, /Run the Convex sync, then try again\. Nothing was deleted/);
+  assert.match(app, /clearAccountSession\(\)/);
   assert.doesNotMatch(panel, /—/);
 });
 
