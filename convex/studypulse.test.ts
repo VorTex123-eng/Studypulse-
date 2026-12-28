@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { sha256Hex } from "./lib/sha256";
+import { emailConfig, passwordResetEmail, sendEmail, verificationEmail } from "./lib/email";
 
 const modules = import.meta.glob("./**/*.ts");
 const ada = { guestId: "guest_ada_1234567890", guestToken: "ada-token-1234567890-abcdefghijklmnop" };
@@ -462,6 +463,178 @@ describe("StudyPulse Convex Phase 1", () => {
     }
     await expect(t.action(api.accounts.logIn, { email: "ada@example.com", password: "CircleFocus!42" }))
       .rejects.toThrow(/Too many attempts/);
+  });
+
+  test("email provider abstraction supports Resend and Brevo with plain templates", async () => {
+    expect(emailConfig({})).toBeNull();
+    expect(emailConfig({ RESEND_API_KEY: "test-key" })).toBeNull();
+    const resend = emailConfig({
+      RESEND_API_KEY: "test-resend-key",
+      STUDYPULSE_EMAIL_FROM: "StudyPulse <hello@example.com>",
+    });
+    expect(resend?.provider).toBe("resend");
+    const brevo = emailConfig({
+      BREVO_API_KEY: "test-brevo-key",
+      STUDYPULSE_EMAIL_FROM: "hello@example.com",
+      STUDYPULSE_APP_URL: "https://studypulse-khaki.vercel.app/",
+    });
+    expect(brevo?.provider).toBe("brevo");
+    expect(brevo?.appUrl).toBe("https://studypulse-khaki.vercel.app");
+    // Explicit provider wins when both keys exist.
+    expect(emailConfig({
+      STUDYPULSE_EMAIL_PROVIDER: "brevo",
+      RESEND_API_KEY: "test-resend-key",
+      BREVO_API_KEY: "test-brevo-key",
+      STUDYPULSE_EMAIL_FROM: "hello@example.com",
+    })?.provider).toBe("brevo");
+
+    const calls: any[] = [];
+    const mockFetch = async (url: string, init: any) => {
+      calls.push({ url, init, body: JSON.parse(init.body) });
+      return { ok: true, status: 200 };
+    };
+    const verifyLink = "https://studypulse-khaki.vercel.app/account.html?mode=verify&verifyToken=" + "c".repeat(64);
+    await sendEmail(resend!, {
+      toEmail: "ada@example.com", toName: "Ada Lovelace",
+      ...verificationEmail("Ada Lovelace", verifyLink),
+    }, mockFetch);
+    expect(calls[0].url).toBe("https://api.resend.com/emails");
+    expect(calls[0].body.from).toBe("StudyPulse <hello@example.com>");
+    expect(calls[0].body.to).toEqual(["ada@example.com"]);
+    expect(calls[0].body.text).toContain(verifyLink);
+    expect(calls[0].body.text).not.toContain("\u2014");
+
+    const resetLink = "https://studypulse-khaki.vercel.app/account.html?mode=reset&resetToken=" + "d".repeat(64);
+    await sendEmail(brevo!, {
+      toEmail: "ada@example.com", toName: "Ada Lovelace",
+      ...passwordResetEmail("Ada Lovelace", resetLink),
+    }, mockFetch);
+    expect(calls[1].url).toBe("https://api.brevo.com/v3/smtp/email");
+    expect(calls[1].body.sender).toEqual({ name: "StudyPulse", email: "hello@example.com" });
+    expect(calls[1].body.to).toEqual([{ email: "ada@example.com", name: "Ada Lovelace" }]);
+    expect(calls[1].body.textContent).toContain(resetLink);
+    expect(calls[1].body.textContent).not.toContain("\u2014");
+
+    await expect(sendEmail(resend!, {
+      toEmail: "ada@example.com", ...verificationEmail("Ada", verifyLink),
+    }, async () => ({ ok: false, status: 422 }))).rejects.toThrow(/status 422/);
+  });
+
+  test("email verification is honest without provider, single use, and never locks out", async () => {
+    const t = convexTest(schema, modules);
+    const signedUp = await t.action(api.accounts.signUp, {
+      ...ada, name: "Ada", email: "ada@example.com", password: "CircleFocus!42",
+    });
+    // No provider in the test env: signup still works, says no email
+    // was sent, and the account can sign in while unverified.
+    expect(signedUp.user.emailVerified).toBe(false);
+    expect(signedUp.verificationEmail.configured).toBe(false);
+    expect(signedUp.verificationEmail.sent).toBe(false);
+    expect(signedUp.verificationEmail.message).toContain("no confirmation email was sent");
+    const login = await t.action(api.accounts.logIn, { email: "ada@example.com", password: "CircleFocus!42" });
+    expect(login.user.emailVerified).toBe(false);
+
+    const resend = await t.action(api.accounts.resendVerificationEmail, {
+      sessionToken: signedUp.sessionToken,
+    });
+    expect(resend.configured).toBe(false);
+    expect(resend.sent).toBe(false);
+    await t.run(async (ctx: any) => {
+      expect(await ctx.db.query("emailVerifications").collect()).toHaveLength(0);
+    });
+
+    // A fresh token verifies once; the same link cannot be reused.
+    const token = "e".repeat(64);
+    await t.run(async (ctx: any) => {
+      await ctx.db.insert("emailVerifications", {
+        userId: signedUp.user.id, email: "ada@example.com",
+        tokenHash: sha256Hex(`studypulse-verify-v1:${token}`),
+        createdAt: Date.now(), expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      });
+      const rows = await ctx.db.query("emailVerifications").collect();
+      expect(JSON.stringify(rows)).not.toContain(token);
+    });
+    const verified = await t.action(api.accounts.verifyEmail, { token });
+    expect(verified.verified).toBe(true);
+    expect(verified.user.emailVerified).toBe(true);
+    await expect(t.action(api.accounts.verifyEmail, { token }))
+      .rejects.toThrow(/invalid or has expired/);
+    const state = await t.query(api.study.getMyState, { sessionToken: signedUp.sessionToken });
+    expect(state.user.emailVerified).toBe(true);
+    const resendAfter = await t.action(api.accounts.resendVerificationEmail, {
+      sessionToken: signedUp.sessionToken,
+    });
+    expect(resendAfter.alreadyVerified).toBe(true);
+    expect(resendAfter.sent).toBe(false);
+  });
+
+  test("mock provider sends verification and reset, cooldown and expiry hold", async () => {
+    const t = convexTest(schema, modules);
+    const sent: any[] = [];
+    const oldEnv = { ...process.env };
+    const oldFetch = globalThis.fetch;
+    process.env.STUDYPULSE_EMAIL_PROVIDER = "resend";
+    process.env.RESEND_API_KEY = "test-resend-key";
+    process.env.STUDYPULSE_EMAIL_FROM = "StudyPulse <hello@example.com>";
+    process.env.STUDYPULSE_APP_URL = "https://studypulse-khaki.vercel.app";
+    globalThis.fetch = (async (url: string, init: any) => {
+      sent.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, status: 200 };
+    }) as any;
+    try {
+      const signedUp = await t.action(api.accounts.signUp, {
+        ...ada, name: "Ada", email: "ada@example.com", password: "CircleFocus!42",
+      });
+      expect(signedUp.verificationEmail.configured).toBe(true);
+      expect(signedUp.verificationEmail.sent).toBe(true);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].body.subject).toBe("Confirm your StudyPulse email");
+      const verifyToken = sent[0].body.text.match(/verifyToken=([a-f0-9]{64})/)[1];
+
+      // Immediate resend hits the 60 second cooldown and sends nothing.
+      const cooldown = await t.action(api.accounts.resendVerificationEmail, {
+        sessionToken: signedUp.sessionToken,
+      });
+      expect(cooldown.sent).toBe(false);
+      expect(cooldown.cooldownSeconds).toBeGreaterThan(0);
+      expect(sent).toHaveLength(1);
+
+      // Expired token cannot verify.
+      const expiredToken = "f".repeat(64);
+      await t.run(async (ctx: any) => {
+        await ctx.db.insert("emailVerifications", {
+          userId: signedUp.user.id, email: "ada@example.com",
+          tokenHash: sha256Hex(`studypulse-verify-v1:${expiredToken}`),
+          createdAt: Date.now() - 25 * 60 * 60 * 1000, expiresAt: Date.now() - 1000,
+        });
+      });
+      await expect(t.action(api.accounts.verifyEmail, { token: expiredToken }))
+        .rejects.toThrow(/invalid or has expired/);
+
+      // The emailed token verifies, once.
+      const verified = await t.action(api.accounts.verifyEmail, { token: verifyToken });
+      expect(verified.user.emailVerified).toBe(true);
+      await expect(t.action(api.accounts.verifyEmail, { token: verifyToken }))
+        .rejects.toThrow(/invalid or has expired/);
+
+      // Reset goes through the same provider and lands on account.html.
+      const resetRequest = await t.action(api.accounts.requestPasswordReset, { email: "ada@example.com" });
+      expect(resetRequest.emailConfigured).toBe(true);
+      expect(sent).toHaveLength(2);
+      expect(sent[1].body.subject).toBe("Reset your StudyPulse password");
+      expect(sent[1].body.text).toContain("/account.html?mode=reset&resetToken=");
+      const resetToken = sent[1].body.text.match(/resetToken=([a-f0-9]{64})/)[1];
+      const reset = await t.action(api.accounts.resetPassword, { token: resetToken, password: "NewFocus!4242" });
+      expect(reset.user.emailVerified).toBe(true);
+      await expect(t.action(api.accounts.resetPassword, { token: resetToken, password: "NewFocus!4242" }))
+        .rejects.toThrow(/invalid or has expired/);
+    } finally {
+      globalThis.fetch = oldFetch;
+      for (const key of ["STUDYPULSE_EMAIL_PROVIDER", "RESEND_API_KEY", "STUDYPULSE_EMAIL_FROM", "STUDYPULSE_APP_URL"]) {
+        if (oldEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = oldEnv[key];
+      }
+    }
   });
 
   test("validation rejects bad codes and impossible scores", async () => {

@@ -23,6 +23,10 @@ export function resetTokenHash(token: string): string {
   return sha256Hex(`studypulse-reset-v1:${cleanGuestToken(token)}`);
 }
 
+export function verifyTokenHash(token: string): string {
+  return sha256Hex(`studypulse-verify-v1:${cleanGuestToken(token)}`);
+}
+
 export async function requireUser(ctx: any, args: { guestId?: string; guestToken?: string; sessionToken?: string }) {
   if (args.sessionToken) {
     const session = await ctx.db

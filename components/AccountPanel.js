@@ -11,18 +11,21 @@ export default function AccountPanel({
   materialWords = 0,
   initialMode = 'create',
   resetToken = '',
+  verifyToken = '',
   notice = '',
   onSignUp,
   onLogIn,
   onForgot,
   onReset,
+  onVerifyEmail,
+  onResendVerification,
   onGuest,
   onToggleMaterialSync,
   onChangePassword,
   onSignOut,
   onModeChange,
 }) {
-  const [mode, setMode] = useState(resetToken ? 'reset' : ['create', 'login', 'forgot'].includes(initialMode) ? initialMode : 'create');
+  const [mode, setMode] = useState(resetToken ? 'reset' : verifyToken ? 'verify' : ['create', 'login', 'forgot'].includes(initialMode) ? initialMode : 'create');
   const [name, setName] = useState(profile && !profile.guest ? profile.name : '');
   const [email, setEmail] = useState(profile?.email || '');
   const [password, setPassword] = useState('');
@@ -39,9 +42,10 @@ export default function AccountPanel({
   const checks = passwordChecks(password, email, name);
 
   useEffect(() => { if (resetToken) setMode('reset'); }, [resetToken]);
+  useEffect(() => { if (verifyToken) setMode('verify'); }, [verifyToken]);
   useEffect(() => {
-    if (!resetToken && ['create', 'login', 'forgot'].includes(initialMode)) setMode(initialMode);
-  }, [initialMode, resetToken]);
+    if (!resetToken && !verifyToken && ['create', 'login', 'forgot'].includes(initialMode)) setMode(initialMode);
+  }, [initialMode, resetToken, verifyToken]);
   useEffect(() => {
     if (notice) {
       setMsg(notice);
@@ -143,6 +147,11 @@ export default function AccountPanel({
     });
   }
 
+  async function submitVerify(event) {
+    event.preventDefault();
+    await run('verify', () => onVerifyEmail({ token: verifyToken }));
+  }
+
   async function submitChangePassword(event) {
     event.preventDefault();
     const problem = (!currentPassword ? 'Add your current password.' : '')
@@ -196,6 +205,31 @@ export default function AccountPanel({
     </div>
   ) : null;
 
+  if (mode === 'verify') {
+    return (
+      <div className="account-panel">
+        <h3>Confirm your email</h3>
+        <p className="muted small">
+          One tap finishes it. The link works once and expires 24 hours after it was sent.
+          You can keep using StudyPulse either way, this only confirms the email is yours.
+        </p>
+        <form onSubmit={submitVerify}>
+          {message}
+          {!successAction && (
+            <button className="btn lime" type="submit" disabled={Boolean(busy) || !verifyToken}>
+              {busy === 'verify' ? 'Confirming…' : 'Confirm my email'}
+            </button>
+          )}
+        </form>
+        {!successAction && (
+          <p className="muted small">
+            Link expired or already used? Sign in, open Account settings, and ask for a new confirmation email.
+          </p>
+        )}
+      </div>
+    );
+  }
+
   if (profile?.account) {
     const expiry = profile.sessionExpiresAt
       ? new Date(profile.sessionExpiresAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
@@ -208,8 +242,18 @@ export default function AccountPanel({
           <b>Account active</b>
           <span>{profile.email}</span>
           {expiry && <span>Signed in on this device until {expiry}, unless you sign out.</span>}
-          <span>{profile.emailVerified ? 'Email verified.' : 'Email not verified yet.'}</span>
+          <span>{profile.emailVerified ? 'Email confirmed.' : 'Email not confirmed yet. You can keep using StudyPulse, this only proves the email is yours.'}</span>
         </div>
+        {!profile.emailVerified && (
+          <button
+            className="btn ghost"
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => run('resend', onResendVerification)}
+          >
+            {busy === 'resend' ? 'Sending…' : 'Send confirmation email'}
+          </button>
+        )}
         <label className="account-check-row">
           <input
             type="checkbox"
@@ -248,7 +292,7 @@ export default function AccountPanel({
 
   return (
     <div className="account-panel">
-      {mode !== 'reset' && (
+      {mode !== 'reset' && mode !== 'verify' && (
         <div className="account-tabs" role="tablist" aria-label="Account options">
           <button type="button" role="tab" aria-selected={mode === 'create'} className={mode === 'create' ? 'on' : ''} onClick={() => switchMode('create')}>
             Create account
@@ -339,7 +383,7 @@ export default function AccountPanel({
         </form>
       )}
 
-      {onGuest && mode !== 'reset' && !successAction && (
+      {onGuest && mode !== 'reset' && mode !== 'verify' && !successAction && (
         <div className="account-guest">
           <span>Just looking?</span>
           <button className="btn ghost" type="button" onClick={onGuest}>Continue as guest</button>

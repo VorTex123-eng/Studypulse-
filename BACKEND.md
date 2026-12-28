@@ -205,17 +205,48 @@ to the account (60,000 character cap) and restored on another phone.
 With it off, material text stays on the device and any synced text is
 removed. AI consent remains a separate control.
 
-### Password reset email
+### Email verification and password reset email
 
-Reset tokens are random 32-byte values, stored hashed in
-`passwordResets`, single use, 30-minute expiry. No email provider is
-configured yet, so the UI honestly says no email was sent. To turn
-sending on, set these environment variables on the Convex deployment
-(not Vercel, never in chat or git):
+One provider abstraction (`convex/lib/email.ts`) sends both emails.
+Resend and Brevo are supported. Templates are plain, human wording
+with a text and HTML version, and provider error bodies never reach
+logs or the client.
 
-- `RESEND_API_KEY`: Resend API key.
+- Verification tokens are random 32-byte values, stored hashed in
+  `emailVerifications`, single use, 24-hour expiry. A new token
+  invalidates older unused ones. Signup sends one when a provider is
+  configured. Account settings has a resend button with a 60-second
+  cooldown and a limit of 3 sent emails per hour. The verify link
+  lands on `account.html?mode=verify` and only consumes the token on
+  an explicit tap, so mail scanners cannot burn it.
+- Unverified accounts are never locked out. They see a dismissible
+  banner (hidden for a day after dismissal) and the settings resend
+  button. Existing accounts from before verification simply start
+  unverified and can confirm whenever.
+- Reset tokens are random 32-byte values, stored hashed in
+  `passwordResets`, single use, 30-minute expiry, 3 requests per
+  email per hour. The reset link lands on
+  `account.html?mode=reset`. Using it also marks the email verified,
+  because it proves mailbox control.
+- With no provider configured, no token is created and the UI says
+  plainly that no email was sent. Nothing is faked.
+
+To turn sending on, set these environment variables on the Convex
+deployment `lovely-platypus-943` (Convex dashboard, project
+`studypulse`, Settings, Environment Variables). Not Vercel, never in
+chat or git, and do not copy keys from Studypath:
+
+- `STUDYPULSE_EMAIL_PROVIDER`: `resend` or `brevo`. Optional when
+  only one key below is set. Required to choose when both are set.
+- `RESEND_API_KEY`: Resend API key, when using Resend.
+- `BREVO_API_KEY`: Brevo API key, when using Brevo.
 - `STUDYPULSE_EMAIL_FROM`: verified sender, for example
-  `StudyPulse <hello@yourdomain>`.
-- `STUDYPULSE_APP_URL`: optional, defaults to the production site.
+  `StudyPulse <hello@yourdomain>`. The domain must be verified with
+  the provider first, or sends will be rejected.
+- `STUDYPULSE_APP_URL`: optional, defaults to
+  `https://studypulse-khaki.vercel.app`.
 
-Email verification is not live yet. The account page says so plainly.
+After setting them, create a test account and check the confirmation
+email arrives, then use Forgot password and check the reset email.
+No redeploy is needed for env changes on Convex, but the functions
+themselves only go live after the Convex sync described above.

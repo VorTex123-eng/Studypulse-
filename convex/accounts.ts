@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { action, internalMutation, internalQuery, mutation } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { guestAuthArgs, publicUser, requireUser, resetTokenHash, sessionTokenHash, tokenHash } from "./lib/auth";
+import { guestAuthArgs, publicUser, requireUser, resetTokenHash, sessionTokenHash, tokenHash, verifyTokenHash } from "./lib/auth";
+import { emailConfig, passwordResetEmail, sendEmail, verificationEmail } from "./lib/email";
 import { constantTimeEqual, sha256Hex } from "./lib/sha256";
 import { cleanGuestId, cleanPassword, cleanRequiredEmail, cleanText } from "./lib/validation";
 
@@ -14,6 +15,8 @@ import { cleanGuestId, cleanPassword, cleanRequiredEmail, cleanText } from "./li
 const PBKDF2_ITERATIONS = 600_000;
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_MS = 30 * 60 * 1000;
+const VERIFY_MS = 24 * 60 * 60 * 1000;
+const VERIFY_RESEND_COOLDOWN_MS = 60 * 1000;
 
 function randomHex(bytes = 32): string {
   const values = new Uint8Array(bytes);
@@ -184,6 +187,7 @@ export const createOrUpgradeAccount = internalMutation({
         passwordIterations: args.passwordIterations,
         passwordUpdatedAt: now,
         accountCreatedAt: now,
+        emailVerifiedAt: undefined,
         materialSync: args.materialSync,
         updatedAt: now,
         lastSeenAt: now,
@@ -200,6 +204,7 @@ export const createOrUpgradeAccount = internalMutation({
         passwordIterations: args.passwordIterations,
         passwordUpdatedAt: now,
         accountCreatedAt: now,
+        emailVerifiedAt: undefined,
         materialSync: args.materialSync,
         createdAt: now,
         updatedAt: now,
@@ -268,6 +273,155 @@ export const setMaterialSync = mutation({
   },
 });
 
+// --- Email verification --------------------------------------------------
+// Tokens are random 32-byte values, stored hashed, single use, 24-hour
+// expiry. A new token invalidates every older unused one. Verification
+// never locks anyone out: unverified accounts keep full access and only
+// see a reminder banner with a resend button.
+export const createVerificationToken = internalMutation({
+  args: {
+    userId: v.id("users"), email: v.string(), tokenHash: v.string(), expiresAt: v.number(),
+    enforceCooldown: v.boolean(),
+  },
+  handler: async (ctx: any, args: any) => {
+    const user = await ctx.db.get(args.userId);
+    if (!user || !user.passwordHash || user.email !== args.email) {
+      return { created: false, alreadyVerified: false, cooldownSeconds: 0, name: "" };
+    }
+    if (user.emailVerifiedAt) {
+      return { created: false, alreadyVerified: true, cooldownSeconds: 0, name: user.name };
+    }
+    const now = Date.now();
+    const old = await ctx.db
+      .query("emailVerifications")
+      .withIndex("by_userId", (q: any) => q.eq("userId", user._id))
+      .collect();
+    const latest = old.reduce((max: number, row: any) => Math.max(max, row.createdAt), 0);
+    if (args.enforceCooldown && latest && now - latest < VERIFY_RESEND_COOLDOWN_MS) {
+      return {
+        created: false, alreadyVerified: false,
+        cooldownSeconds: Math.ceil((VERIFY_RESEND_COOLDOWN_MS - (now - latest)) / 1000),
+        name: user.name,
+      };
+    }
+    for (const row of old) {
+      if (!row.usedAt) await ctx.db.patch(row._id, { usedAt: now });
+    }
+    await ctx.db.insert("emailVerifications", {
+      userId: user._id,
+      email: args.email,
+      tokenHash: args.tokenHash,
+      createdAt: now,
+      expiresAt: args.expiresAt,
+    });
+    return { created: true, alreadyVerified: false, cooldownSeconds: 0, name: user.name };
+  },
+});
+
+export const invalidateVerificationToken = internalMutation({
+  args: { tokenHash: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const row = await ctx.db
+      .query("emailVerifications")
+      .withIndex("by_tokenHash", (q: any) => q.eq("tokenHash", args.tokenHash))
+      .unique();
+    if (row && !row.usedAt) await ctx.db.patch(row._id, { usedAt: Date.now() });
+    return { invalidated: Boolean(row) };
+  },
+});
+
+export const consumeVerificationToken = internalMutation({
+  args: { tokenHash: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const row = await ctx.db
+      .query("emailVerifications")
+      .withIndex("by_tokenHash", (q: any) => q.eq("tokenHash", args.tokenHash))
+      .unique();
+    if (!row || row.usedAt || row.expiresAt <= Date.now()) {
+      throw new ConvexError("That confirmation link is invalid or has expired. Sign in and ask for a new one");
+    }
+    const user = await ctx.db.get(row.userId);
+    if (!user || !user.passwordHash || user.email !== row.email) {
+      throw new ConvexError("That confirmation link is invalid or has expired. Sign in and ask for a new one");
+    }
+    const now = Date.now();
+    const alreadyVerified = Boolean(user.emailVerifiedAt);
+    await ctx.db.patch(row._id, { usedAt: now });
+    const others = await ctx.db
+      .query("emailVerifications")
+      .withIndex("by_userId", (q: any) => q.eq("userId", user._id))
+      .collect();
+    for (const other of others) {
+      if (other._id !== row._id && !other.usedAt) await ctx.db.patch(other._id, { usedAt: now });
+    }
+    if (!alreadyVerified) {
+      await ctx.db.patch(user._id, { emailVerifiedAt: now, updatedAt: now });
+    }
+    return {
+      verified: true,
+      alreadyVerified,
+      user: publicUser({ ...user, emailVerifiedAt: user.emailVerifiedAt || now }),
+    };
+  },
+});
+
+// Sends one verification email for an account. Never throws into signup:
+// the account exists either way, and the result says honestly whether
+// an email went out.
+async function sendVerificationEmail(
+  ctx: any,
+  userId: string,
+  email: string,
+  name: string,
+  enforceCooldown: boolean,
+) {
+  const config = emailConfig();
+  if (!config) {
+    return {
+      configured: false, sent: false, alreadyVerified: false, cooldownSeconds: 0,
+      message: "Email confirmation is not set up yet, so no confirmation email was sent. You can keep using StudyPulse.",
+    };
+  }
+  const token = randomHex(32);
+  const tokenHashValue = verifyTokenHash(token);
+  const created = await ctx.runMutation(internal.accounts.createVerificationToken, {
+    userId, email, tokenHash: tokenHashValue, expiresAt: Date.now() + VERIFY_MS, enforceCooldown,
+  });
+  if (created.alreadyVerified) {
+    return {
+      configured: true, sent: false, alreadyVerified: true, cooldownSeconds: 0,
+      message: "Your email is already confirmed.",
+    };
+  }
+  if (!created.created) {
+    return {
+      configured: true, sent: false, alreadyVerified: false,
+      cooldownSeconds: created.cooldownSeconds || 0,
+      message: created.cooldownSeconds
+        ? `A confirmation email was sent recently. Wait ${created.cooldownSeconds} seconds, then try again.`
+        : "Confirmation email could not be prepared just now. Try again later.",
+    };
+  }
+  const link = `${config.appUrl}/account.html?mode=verify&verifyToken=${token}`;
+  try {
+    await sendEmail(config, {
+      toEmail: email,
+      toName: created.name || name,
+      ...verificationEmail(created.name || name, link),
+    });
+  } catch {
+    await ctx.runMutation(internal.accounts.invalidateVerificationToken, { tokenHash: tokenHashValue });
+    return {
+      configured: true, sent: false, alreadyVerified: false, cooldownSeconds: 0,
+      message: "Your account is ready, but the confirmation email could not be sent just now. Ask for a new one from Account settings.",
+    };
+  }
+  return {
+    configured: true, sent: true, alreadyVerified: false, cooldownSeconds: 0,
+    message: `Confirmation email sent to ${email}. It expires in 24 hours. You can keep using StudyPulse before you confirm.`,
+  };
+}
+
 // --- Public actions ------------------------------------------------------
 export const signUp = action({
   args: {
@@ -303,7 +457,10 @@ export const signUp = action({
       await ctx.runMutation(internal.accounts.recordAttempt, {
         key, kind: "signup", limit: 5, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000, success: true,
       });
-      return { ...result, sessionToken, sessionExpiresAt };
+      const verificationEmailResult = await sendVerificationEmail(
+        ctx, result.user.id, email, name, false,
+      );
+      return { ...result, sessionToken, sessionExpiresAt, verificationEmail: verificationEmailResult };
     } catch (error) {
       await ctx.runMutation(internal.accounts.recordAttempt, {
         key, kind: "signup", limit: 5, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000, success: false,
@@ -347,6 +504,61 @@ export const logIn = action({
       key, kind: "login", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: true,
     });
     return { ...result, sessionToken, sessionExpiresAt };
+  },
+});
+
+export const resendVerificationEmail = action({
+  args: { sessionToken: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const account = await ctx.runQuery(internal.accounts.getSessionAccount, {
+      sessionTokenHash: sessionTokenHash(args.sessionToken),
+    });
+    if (!account) throw new ConvexError("Your session has expired. Sign in again");
+    if (account.emailVerifiedAt) {
+      return {
+        ok: true, configured: Boolean(emailConfig()), sent: false, alreadyVerified: true,
+        message: "Your email is already confirmed.",
+      };
+    }
+    const key = attemptKey("verify-resend", account.email);
+    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "verify-resend" });
+    const result = await sendVerificationEmail(ctx, account.id, account.email, account.name, true);
+    if (result.sent) {
+      // Count real sends: 3 per hour, then an hour lock. Cooldown and
+      // provider failures do not burn the allowance.
+      await ctx.runMutation(internal.accounts.recordAttempt, {
+        key, kind: "verify-resend", limit: 3, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000, success: false,
+      });
+    }
+    return { ok: true, ...result };
+  },
+});
+
+export const verifyEmail = action({
+  args: { token: v.string() },
+  handler: async (ctx: any, args: any) => {
+    const tokenHashValue = verifyTokenHash(args.token);
+    const key = attemptKey("verify-complete", tokenHashValue);
+    await ctx.runMutation(internal.accounts.attemptGate, { key, kind: "verify-complete" });
+    try {
+      const result = await ctx.runMutation(internal.accounts.consumeVerificationToken, {
+        tokenHash: tokenHashValue,
+      });
+      await ctx.runMutation(internal.accounts.recordAttempt, {
+        key, kind: "verify-complete", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: true,
+      });
+      return {
+        ...result,
+        message: result.alreadyVerified
+          ? "Your email was already confirmed. You are good to go."
+          : "Email confirmed. Thanks, your account is fully set up.",
+      };
+    } catch (error) {
+      await ctx.runMutation(internal.accounts.recordAttempt, {
+        key, kind: "verify-complete", limit: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000, success: false,
+      });
+      throw error;
+    }
   },
 });
 
@@ -397,6 +609,16 @@ export const requestPasswordReset = action({
     await ctx.runMutation(internal.accounts.recordAttempt, {
       key, kind: "reset", limit: 3, windowMs: 60 * 60 * 1000, lockMs: 60 * 60 * 1000, success: false,
     });
+    const config = emailConfig();
+    if (!config) {
+      // Honest pending state: no provider is configured, so no token
+      // is created and no email was sent.
+      return {
+        ok: true,
+        emailConfigured: false,
+        message: "Password reset email is not set up yet, so no email was sent. Your account is unchanged.",
+      };
+    }
     const token = randomHex(32);
     const tokenHashValue = resetTokenHash(token);
     const created = await ctx.runMutation(internal.accounts.createResetToken, {
@@ -404,31 +626,15 @@ export const requestPasswordReset = action({
       tokenHash: tokenHashValue,
       expiresAt: Date.now() + RESET_MS,
     });
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.STUDYPULSE_EMAIL_FROM;
-    if (!apiKey || !from) {
-      // Honest pending state: the secure token exists with an expiry,
-      // but no email provider is configured, so nothing was sent.
-      return {
-        ok: true,
-        emailConfigured: false,
-        message: "Password reset email is not set up yet, so no email was sent. Your account is unchanged.",
-      };
-    }
     if (created.created) {
-      const appUrl = (process.env.STUDYPULSE_APP_URL || "https://studypulse-khaki.vercel.app").replace(/\/$/, "");
-      const link = `${appUrl}/index.html?resetToken=${token}#signin`;
-      const response = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          from,
-          to: [email],
-          subject: "Reset your StudyPulse password",
-          text: `Hi ${created.name || "there"},\n\nReset your StudyPulse password within 30 minutes:\n${link}\n\nIf you did not ask for this, ignore this email.`,
-        }),
-      });
-      if (!response.ok) {
+      const link = `${config.appUrl}/account.html?mode=reset&resetToken=${token}`;
+      try {
+        await sendEmail(config, {
+          toEmail: email,
+          toName: created.name || undefined,
+          ...passwordResetEmail(created.name, link),
+        });
+      } catch {
         await ctx.runMutation(internal.accounts.invalidateResetToken, { tokenHash: tokenHashValue });
         throw new ConvexError("Reset email could not be sent just now. Try again later");
       }
@@ -467,6 +673,7 @@ export const consumeResetToken = internalMutation({
       passwordSalt: args.passwordSalt,
       passwordIterations: args.passwordIterations,
       passwordUpdatedAt: now,
+      emailVerifiedAt: user.emailVerifiedAt || now,
       updatedAt: now,
       lastSeenAt: now,
     });
@@ -484,7 +691,7 @@ export const consumeResetToken = internalMutation({
       expiresAt: args.sessionExpiresAt,
       lastSeenAt: now,
     });
-    return { user: publicUser({ ...user, lastSeenAt: now }) };
+    return { user: publicUser({ ...user, emailVerifiedAt: user.emailVerifiedAt || now, lastSeenAt: now }) };
   },
 });
 
@@ -535,6 +742,7 @@ export const getSessionAccount = internalQuery({
       passwordHash: user.passwordHash,
       passwordSalt: user.passwordSalt,
       passwordIterations: user.passwordIterations || PBKDF2_ITERATIONS,
+      emailVerifiedAt: user.emailVerifiedAt || null,
       sessionId: session._id,
     };
   },

@@ -85,10 +85,32 @@ test('account page modes and links preserve return destination and invite', () =
   );
   assert.deepEqual(
     parseAccountRoute('?mode=forgot&next=/progress.html&join=join12'),
-    { mode: 'forgot', next: '/progress.html', join: 'JOIN12', resetToken: '' },
+    { mode: 'forgot', next: '/progress.html', join: 'JOIN12', resetToken: '', verifyToken: '' },
   );
   assert.equal(parseAccountRoute('?join=join12').next, '/circle.html?join=JOIN12');
   assert.equal(parseAccountRoute(`?resetToken=${'a'.repeat(64)}`).mode, 'reset');
+  const verifyToken = 'c'.repeat(64);
+  assert.equal(
+    accountHref({ mode: 'verify', verifyToken, next: '/today.html' }),
+    `/account.html?mode=verify&next=%2Ftoday.html&verifyToken=${verifyToken}`,
+  );
+  assert.deepEqual(parseAccountRoute(`?mode=verify&verifyToken=${verifyToken}`), {
+    mode: 'verify', next: '', join: '', resetToken: '', verifyToken,
+  });
+  assert.equal(parseAccountRoute('?mode=verify&verifyToken=short').verifyToken, '');
+});
+
+test('unverified banner and resend live outside the drawer form', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../components/StudyPulseApp.js', import.meta.url), 'utf8');
+  const panel = await readFile(new URL('../components/AccountPanel.js', import.meta.url), 'utf8');
+  assert.match(app, /email-verify-banner/);
+  assert.match(app, /Nothing is locked/);
+  assert.match(app, /accounts:resendVerificationEmail/);
+  assert.match(app, /accounts:verifyEmail/);
+  assert.match(panel, /Send confirmation email/);
+  assert.match(panel, /Confirm my email/);
+  assert.doesNotMatch(panel, /—/);
 });
 
 test('account return destination cannot leave StudyPulse or loop to auth', () => {

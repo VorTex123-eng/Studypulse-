@@ -22,6 +22,7 @@ const RUNTIME_KEY = 'studypulse-session-runtime';
 const MEMBER_KEY = 'studypulse-member-id';
 const BOOTED_KEY = 'studypulse-booted';
 const ISLAND_SEEN_KEY = 'studypulse-island-seen-v1';
+const EMAIL_BANNER_KEY = 'studypulse-email-banner-dismissed-v1';
 const SECTION_IDS = ['today', 'circle', 'session', 'board', 'progress'];
 const PAGE_TITLES = { landing: 'StudyPulse', account: 'Account | StudyPulse', diagnostic: 'Diagnostic | StudyPulse', today: 'Today | StudyPulse', circle: 'Circle | StudyPulse', session: 'Session | StudyPulse', board: 'Board | StudyPulse', progress: 'Progress | StudyPulse' };
 
@@ -82,7 +83,9 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const [correctCount, setCorrectCount] = useState(0);
   const [accountNotice, setAccountNotice] = useState('');
   const [resetToken, setResetToken] = useState('');
-  const [accountRoute, setAccountRoute] = useState({ mode: 'create', next: '', join: '', resetToken: '' });
+  const [verifyToken, setVerifyToken] = useState('');
+  const [emailBannerDismissed, setEmailBannerDismissed] = useState(false);
+  const [accountRoute, setAccountRoute] = useState({ mode: 'create', next: '', join: '', resetToken: '', verifyToken: '' });
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [materialMsg, setMaterialMsg] = useState('');
@@ -128,6 +131,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       join: inviteCode.length === 6 ? inviteCode : readPendingJoin(),
     });
     if (parsedAccountRoute.resetToken) setResetToken(parsedAccountRoute.resetToken);
+    if (parsedAccountRoute.verifyToken) setVerifyToken(parsedAccountRoute.verifyToken);
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
@@ -231,6 +235,16 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, s.profile]);
+  useEffect(() => {
+    if (!loaded || !s.profile?.account || s.profile.emailVerified) return;
+    try {
+      const dismissed = JSON.parse(localStorage.getItem(EMAIL_BANNER_KEY) || 'null');
+      setEmailBannerDismissed(Boolean(
+        dismissed && dismissed.email === s.profile.email
+        && Date.now() - dismissed.at < 24 * 60 * 60 * 1000,
+      ));
+    } catch { setEmailBannerDismissed(false); }
+  }, [loaded, s.profile?.account, s.profile?.email, s.profile?.emailVerified]);
   useEffect(() => { document.title = PAGE_TITLES[section] || 'StudyPulse'; }, [section]);
   useEffect(() => {
     const onPageShow = (event) => { if (event.persisted) window.location.reload(); };
@@ -261,6 +275,10 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
     }
     const invite = cleanJoinCode(new URLSearchParams(window.location.search).get('join')) || readPendingJoin();
     if (invite.length === 6) rememberPendingJoin(invite);
+    if (verifyToken && section !== 'account') {
+      replacePage(accountHref({ mode: 'verify', verifyToken, next: accountRoute.next, join: invite }));
+      return;
+    }
     if (resetToken && section !== 'account') {
       // Old reset emails pointed at index.html#signin. Send them to the
       // dedicated account page without losing invite or return path.
@@ -286,7 +304,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, section, s.profile, resetToken, accountRoute.next]);
+  }, [loaded, section, s.profile, resetToken, verifyToken, accountRoute.next]);
   // Session runtime survives moving between dedicated route files.
   useEffect(() => {
     if (!loaded || !runtimeLoaded) return;
@@ -865,9 +883,12 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       if (result.preserved?.diagnostic) kept.push('diagnostic');
       if (result.preserved?.circles) kept.push(result.preserved.circles === 1 ? 'circle' : `${result.preserved.circles} circles`);
       if (result.preserved?.sessions) kept.push(`${result.preserved.sessions} finished session${result.preserved.sessions === 1 ? '' : 's'}`);
-      const message = kept.length
+      const keptMessage = kept.length
         ? `Account created. Kept your ${kept.join(', ')}.`
         : 'Account created. Welcome to StudyPulse.';
+      const message = result.verificationEmail?.message
+        ? `${keptMessage} ${result.verificationEmail.message}`
+        : keptMessage;
       return applyAccountResult(result, { baseState: s, navigate: false, message });
     } catch (error) {
       throw accountError(error, 'Account could not be created just now. Try again.');
@@ -933,6 +954,54 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       });
     } catch (error) {
       throw accountError(error, 'Password could not be reset just now. Request a new link and try again.');
+    }
+  }
+
+  async function handleVerifyEmail({ token }) {
+    if (!backendEnabled()) throw new Error('Email confirmation needs the live backend, which is not configured in this build.');
+    try {
+      const result = await backendAction('accounts:verifyEmail', { token });
+      setVerifyToken('');
+      setAccountRoute(prev => ({ ...prev, mode: s.profile?.account ? 'settings' : 'login', verifyToken: '' }));
+      try {
+        window.history.replaceState(null, '', accountHref({
+          mode: s.profile?.account ? 'settings' : 'login',
+          next: accountRoute.next,
+          join: readPendingJoin() || accountRoute.join,
+        }));
+      } catch {}
+      if (s.profile?.account && result.user?.email === s.profile.email) {
+        const nextState = { ...s, profile: { ...s.profile, emailVerified: true } };
+        setS(nextState);
+        persistState(nextState);
+      }
+      return {
+        message: result?.message || 'Email confirmed. Thanks, your account is fully set up.',
+        redirectTo: s.profile?.account
+          ? accountReturnTarget({ next: accountRoute.next, join: readPendingJoin() || accountRoute.join, joined: s.joined })
+          : accountHref({ mode: 'login', next: accountRoute.next, join: readPendingJoin() || accountRoute.join }),
+        redirectLabel: s.profile?.account ? 'Continue to StudyPulse' : 'Sign in',
+      };
+    } catch (error) {
+      throw accountError(error, 'That confirmation link could not be used. Sign in and ask for a new one.');
+    }
+  }
+
+  async function handleResendVerification() {
+    const session = getAccountSession();
+    if (!session) throw new Error('Your session has expired. Sign in again.');
+    try {
+      const result = await backendAction('accounts:resendVerificationEmail', {
+        sessionToken: session.token,
+      });
+      if (result?.alreadyVerified && s.profile?.account) {
+        const nextState = { ...s, profile: { ...s.profile, emailVerified: true } };
+        setS(nextState);
+        persistState(nextState);
+      }
+      return result?.message || 'Confirmation email sent. It expires in 24 hours.';
+    } catch (error) {
+      throw accountError(error, 'Confirmation email could not be sent just now. Try again later.');
     }
   }
 
@@ -1696,14 +1765,20 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   function handleAccountModeChange(mode) {
     setAccountNotice('');
     if (mode !== 'reset') setResetToken('');
+    if (mode !== 'verify') setVerifyToken('');
     setAccountRoute(prev => {
-      const nextRoute = { ...prev, mode, resetToken: mode === 'reset' ? prev.resetToken : '' };
+      const nextRoute = {
+        ...prev, mode,
+        resetToken: mode === 'reset' ? prev.resetToken : '',
+        verifyToken: mode === 'verify' ? prev.verifyToken : '',
+      };
       try {
         window.history.replaceState(null, '', accountHref({
           mode,
           next: nextRoute.next,
           join: readPendingJoin() || nextRoute.join,
           resetToken: nextRoute.resetToken,
+          verifyToken: nextRoute.verifyToken,
         }));
       } catch {}
       return nextRoute;
@@ -1739,6 +1814,35 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
         <div className="top-context">{s.profile ? <><b>{section === 'account' ? 'Account' : SECTION_IDS.includes(section) ? section[0].toUpperCase() + section.slice(1) : (s.course || 'StudyPulse')}</b><span>{s.course || 'StudyPulse'}{topic ? ` · ${topic}` : ''}</span></> : <><b>Welcome</b><span>Your study circle</span></>}</div>
         {s.profile && <div className="top-avatar" aria-label={`${s.profile.name}${s.profile.guest ? ', guest' : ''}`}>{s.profile.name[0]}</div>}
       </div></header>
+      {s.profile?.account && !s.profile.emailVerified && !emailBannerDismissed
+        && section !== 'account' && section !== 'landing' && (
+        <div className="wrap email-verify-banner" role="status">
+          <div>
+            <b>Confirm your email when you can.</b>
+            <span>Nothing is locked. Confirmation only proves {s.profile.email} is yours.</span>
+          </div>
+          <a
+            className="email-verify-banner-link"
+            href={accountHref({ mode: 'settings', next: currentReturnPath(), join: readPendingJoin() })}
+            onClick={() => persistState()}
+          >
+            Send confirmation email
+          </a>
+          <button
+            type="button"
+            className="email-verify-banner-close"
+            aria-label="Dismiss email confirmation reminder for today"
+            onClick={() => {
+              setEmailBannerDismissed(true);
+              try {
+                localStorage.setItem(EMAIL_BANNER_KEY, JSON.stringify({ email: s.profile.email, at: Date.now() }));
+              } catch {}
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
       <button className={`drawer-overlay ${navOpen ? 'open' : ''}`} aria-label="Close navigation menu" tabIndex={navOpen ? 0 : -1} onClick={closeNav} />
       <aside id="side-nav" ref={drawerRef} className={`drawer ${navOpen ? 'open' : ''}`} role="dialog" aria-modal="true" aria-label="StudyPulse navigation" aria-hidden={!navOpen} inert={!navOpen ? true : undefined}>
         <div className="drawer-head">
@@ -1902,12 +2006,15 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       materialWords: matStats.words,
       initialMode: accountRoute.mode,
       resetToken,
+      verifyToken,
       notice: accountNotice,
       onModeChange: handleAccountModeChange,
       onSignUp: handleSignUp,
       onLogIn: handleLogIn,
       onForgot: handleForgot,
       onReset: handleReset,
+      onVerifyEmail: handleVerifyEmail,
+      onResendVerification: handleResendVerification,
       onToggleMaterialSync: handleToggleMaterialSync,
       onChangePassword: handleChangePassword,
       onSignOut: signOut,

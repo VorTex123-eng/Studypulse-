@@ -25,10 +25,14 @@ const store = {
   account: null,
   sessions: new Set(),
   materialText: '',
+  emailVerified: false,
+  verifyToken: '',
+  usedVerifyTokens: new Set(),
+  lastVerifySentAt: 0,
 };
 const serverState = () => ({
   user: store.account
-    ? { id: 'user1', name: store.account.name, email: store.account.email, isGuest: false, account: true, emailVerified: false, materialSync: store.account.materialSync, createdAt: Date.now(), lastSeenAt: Date.now() }
+    ? { id: 'user1', name: store.account.name, email: store.account.email, isGuest: false, account: true, emailVerified: store.emailVerified, materialSync: store.account.materialSync, createdAt: Date.now(), lastSeenAt: Date.now() }
     : { id: 'guest1', name: 'Guest student', email: '', isGuest: true, account: false, createdAt: Date.now(), lastSeenAt: Date.now() },
   diagnostic: store.account ? {
     course: 'CHM101', topic: 'Periodicity', customTopic: '', style: 'worked-example',
@@ -98,10 +102,17 @@ function mockSocket(ws) {
         error = 'An account with this email already exists. Sign in instead';
       } else {
         store.account = { name: args.name, email: args.email, password: args.password, materialSync: Boolean(args.materialSync) };
+        store.emailVerified = false;
+        store.verifyToken = randomBytes(32).toString('hex');
+        store.lastVerifySentAt = Date.now();
         result = {
           user: { id: 'user1', name: args.name, email: args.email, isGuest: false, account: true, emailVerified: false, materialSync: Boolean(args.materialSync) },
           upgraded: true,
           preserved: { diagnostic: true, circles: 1, sessions: 1, totalMinutes: 20 },
+          verificationEmail: {
+            configured: true, sent: true, alreadyVerified: false, cooldownSeconds: 0,
+            message: `Confirmation email sent to ${args.email}. It expires in 24 hours. You can keep using StudyPulse before you confirm.`,
+          },
           ...newSession(),
         };
       }
@@ -110,8 +121,37 @@ function mockSocket(ws) {
         error = 'Email or password is incorrect';
       } else {
         result = {
-          user: { id: 'user1', name: store.account.name, email: store.account.email, isGuest: false, account: true, emailVerified: false, materialSync: store.account.materialSync },
+          user: { id: 'user1', name: store.account.name, email: store.account.email, isGuest: false, account: true, emailVerified: store.emailVerified, materialSync: store.account.materialSync },
           ...newSession(),
+        };
+      }
+    } else if (path.includes('accounts:resendVerificationEmail')) {
+      if (store.emailVerified) {
+        result = { ok: true, configured: true, sent: false, alreadyVerified: true, message: 'Your email is already confirmed.' };
+      } else if (Date.now() - store.lastVerifySentAt < 60_000) {
+        const seconds = Math.ceil((60_000 - (Date.now() - store.lastVerifySentAt)) / 1000);
+        result = {
+          ok: true, configured: true, sent: false, alreadyVerified: false, cooldownSeconds: seconds,
+          message: `A confirmation email was sent recently. Wait ${seconds} seconds, then try again.`,
+        };
+      } else {
+        store.verifyToken = randomBytes(32).toString('hex');
+        store.lastVerifySentAt = Date.now();
+        result = {
+          ok: true, configured: true, sent: true, alreadyVerified: false, cooldownSeconds: 0,
+          message: `Confirmation email sent to ${store.account.email}. It expires in 24 hours. You can keep using StudyPulse before you confirm.`,
+        };
+      }
+    } else if (path.includes('accounts:verifyEmail')) {
+      if (!args.token || args.token !== store.verifyToken || store.usedVerifyTokens.has(args.token)) {
+        error = 'That confirmation link is invalid or has expired. Sign in and ask for a new one';
+      } else {
+        store.usedVerifyTokens.add(args.token);
+        store.emailVerified = true;
+        result = {
+          verified: true, alreadyVerified: false,
+          user: { id: 'user1', name: store.account.name, email: store.account.email, isGuest: false, account: true, emailVerified: true, materialSync: store.account.materialSync },
+          message: 'Email confirmed. Thanks, your account is fully set up.',
         };
       }
     } else if (path.includes('accounts:requestPasswordReset')) {
@@ -203,7 +243,7 @@ try {
   await page1.evaluate(() => window.scrollTo(0, 0));
   await page1.screenshot({ path: `${out}/account-upgrade-mobile.png` });
   await page1.getByRole('button', { name: 'Create account and keep my work' }).click();
-  await page1.getByText(/Account created\. Kept your diagnostic, circle, 1 finished session/).waitFor({ timeout: 10000 });
+  await page1.getByText(/Account created\. Kept your diagnostic, circle, 1 finished session\. Confirmation email sent to ada@example\.com/).waitFor({ timeout: 10000 });
   check('guest upgrade success is clear on account page', true);
   const phoneStorage = await page1.evaluate(() => ({
     session: localStorage.getItem('studypulse-account-session-v1'),
@@ -215,6 +255,45 @@ try {
   await page1.getByRole('link', { name: 'Continue to StudyPulse' }).click();
   await page1.waitForURL(/today\.html/, { timeout: 10000 });
   check('upgrade Continue returns to Today', true);
+  await page1.getByText('Confirm your email when you can.').waitFor({ timeout: 10000 });
+  check('unverified banner shows and says nothing is locked',
+    (await page1.locator('.email-verify-banner').innerText()).includes('Nothing is locked'));
+  await waitBoot(page1);
+  await page1.evaluate(() => window.scrollTo(0, 0));
+  await page1.screenshot({ path: `${out}/email-banner-mobile.png` });
+  await page1.getByRole('link', { name: 'Send confirmation email' }).click();
+  await page1.waitForURL(/account\.html\?mode=settings/, { timeout: 10000 });
+  await page1.getByText(/Email not confirmed yet/).waitFor({ timeout: 10000 });
+  await page1.getByRole('button', { name: 'Send confirmation email' }).click();
+  await page1.getByText(/sent recently\. Wait \d+ seconds/).waitFor({ timeout: 10000 });
+  check('settings resend respects cooldown with a clear message', true);
+  await waitBoot(page1);
+  await page1.evaluate(() => window.scrollTo(0, 0));
+  await page1.screenshot({ path: `${out}/account-verify-settings-mobile.png` });
+  const emailedToken = store.verifyToken;
+  await page1.goto(`http://localhost:3232/account.html?mode=verify&verifyToken=${emailedToken}&next=%2Ftoday.html`);
+  await page1.getByRole('heading', { name: 'Confirm your email' }).first().waitFor({ timeout: 10000 });
+  await waitBoot(page1);
+  await page1.evaluate(() => window.scrollTo(0, 0));
+  await page1.screenshot({ path: `${out}/account-verify-mobile.png` });
+  await page1.getByRole('button', { name: 'Confirm my email' }).click();
+  await page1.getByText('Email confirmed. Thanks, your account is fully set up.').waitFor({ timeout: 10000 });
+  check('verify link confirms on explicit tap', store.emailVerified === true);
+  await page1.getByRole('link', { name: 'Continue to StudyPulse' }).click();
+  await page1.waitForURL(/today\.html/, { timeout: 10000 });
+  await page1.waitForTimeout(600);
+  check('banner is gone after confirmation',
+    await page1.locator('.email-verify-banner').count() === 0);
+  await page1.goto(`http://localhost:3232/account.html?mode=verify&verifyToken=${emailedToken}`);
+  await page1.getByRole('button', { name: 'Confirm my email' }).click();
+  await page1.getByText(/invalid or has expired/).waitFor({ timeout: 10000 });
+  check('reused confirmation link is refused clearly', true);
+  await page1.goto(`http://localhost:3232/account.html?mode=verify&verifyToken=${'9'.repeat(64)}`);
+  await page1.getByRole('button', { name: 'Confirm my email' }).click();
+  await page1.getByText(/invalid or has expired/).waitFor({ timeout: 10000 });
+  check('expired or unknown confirmation link is refused clearly', true);
+  await page1.goto('http://localhost:3232/today.html');
+  await page1.waitForURL(/today\.html/, { timeout: 10000 });
   await page1.reload();
   await page1.getByRole('button', { name: 'Open navigation menu' }).click();
   await page1.getByText('Account active').waitFor({ timeout: 10000 });

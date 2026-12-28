@@ -12,11 +12,13 @@ export default function AccountPage({
   hasLocalStudyData,
 }) {
   const profile = s.profile;
-  const mode = profile?.account
-    ? 'settings'
-    : accountPanelProps.resetToken
-      ? 'reset'
-      : accountPanelProps.initialMode;
+  const mode = accountPanelProps.verifyToken
+    ? 'verify'
+    : profile?.account
+      ? 'settings'
+      : accountPanelProps.resetToken
+        ? 'reset'
+        : accountPanelProps.initialMode;
   const isUpgrade = Boolean(profile && !profile.account);
   const heading = mode === 'settings'
     ? 'Account settings'
@@ -26,6 +28,8 @@ export default function AccountPage({
         ? 'Reset your password'
         : mode === 'reset'
           ? 'Choose a new password'
+          : mode === 'verify'
+            ? 'Confirm your email'
           : isUpgrade
             ? 'Keep your guest work'
             : 'Create your account';
@@ -35,6 +39,8 @@ export default function AccountPage({
       ? 'Sign in and your diagnostic, circle and progress load from your account.'
       : mode === 'forgot' || mode === 'reset'
         ? 'One clear step at a time. Reset links expire after 30 minutes.'
+        : mode === 'verify'
+          ? 'One tap proves this email is yours. Confirmation links expire after 24 hours, and nothing is locked while you wait.'
         : isUpgrade
           ? 'Your diagnostic, material, circle and progress stay exactly as they are. They just gain a password and follow you to another phone.'
           : 'Your diagnostic, circle and progress will follow you to another phone. Guest mode still works if you are only looking.';
