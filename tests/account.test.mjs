@@ -168,6 +168,21 @@ test('account deletion danger zone needs password and typed DELETE', async () =>
   assert.doesNotMatch(panel, /—/);
 });
 
+test('reset link wins over signed-in settings, change password stays separate', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const panel = await readFile(new URL('../components/AccountPanel.js', import.meta.url), 'utf8');
+  const page = await readFile(new URL('../components/sections/AccountPage.js', import.meta.url), 'utf8');
+  // Signed-in settings must never swallow a reset link.
+  assert.match(panel, /profile\?\.account && mode !== 'reset' && mode !== 'forgot'/);
+  assert.ok(page.indexOf('resetToken') < page.indexOf("'settings'"));
+  // Reset form: New + Repeat only. Settings: Current + New + Repeat.
+  const resetForm = panel.slice(panel.indexOf("mode === 'reset' &&"));
+  assert.doesNotMatch(resetForm, /Current password/);
+  assert.match(resetForm, /New password/);
+  assert.match(resetForm, /Request a new reset link/);
+  assert.match(panel, /passwordField\('Current password'/);
+});
+
 test('account return destination cannot leave StudyPulse or loop to auth', () => {
   assert.equal(safeReturnPath('/diagnostic.html'), '/diagnostic.html');
   assert.equal(safeReturnPath('/circle.html?join=abc234&next=https://evil.example'), '/circle.html?join=ABC234');

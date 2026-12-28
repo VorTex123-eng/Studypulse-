@@ -1024,13 +1024,14 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       const result = await backendAction('accounts:resetPassword', { token, password });
       setResetToken('');
       setAccountRoute(prev => ({ ...prev, mode: 'settings', resetToken: '' }));
-      return applyAccountResult(result, {
+      const applied = await applyAccountResult(result, {
         baseState: hasLocalStudyData() && s.lastProfileEmail && s.lastProfileEmail !== normalizeEmail(result.user?.email)
           ? freshState()
           : s,
         navigate: false,
-        message: 'Password reset. You are signed in.',
+        message: 'Password reset. You are signed in. Taking you to StudyPulse…',
       });
+      return { ...applied, autoRedirect: true };
     } catch (error) {
       throw accountError(error, 'Password could not be reset just now. Request a new link and try again.');
     }

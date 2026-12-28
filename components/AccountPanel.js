@@ -86,6 +86,9 @@ export default function AccountPanel({
           href: result.redirectTo,
           label: result.redirectLabel || 'Continue',
         });
+        if (result.autoRedirect) {
+          setTimeout(() => { window.location.assign(result.redirectTo); }, 1200);
+        }
       }
     } catch (error) {
       setMsg(error?.message || 'Something went wrong. Try again.');
@@ -245,7 +248,7 @@ export default function AccountPanel({
     );
   }
 
-  if (profile?.account) {
+  if (profile?.account && mode !== 'reset' && mode !== 'forgot') {
     const expiry = profile.sessionExpiresAt
       ? new Date(profile.sessionExpiresAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
       : '';
@@ -422,7 +425,10 @@ export default function AccountPanel({
           <button className="btn lime" type="submit" disabled={Boolean(busy)}>
             {busy === 'reset' ? 'Resetting…' : 'Reset password and sign in'}
           </button>
-          <button type="button" className="account-link" onClick={() => switchMode('login')}>Back to sign in</button>
+          <button type="button" className="account-link" onClick={() => switchMode('forgot')}>Request a new reset link</button>
+          <button type="button" className="account-link" onClick={() => switchMode(profile?.account ? 'settings' : 'login')}>
+            {profile?.account ? 'Back to account settings' : 'Back to sign in'}
+          </button>
         </form>
       )}
 

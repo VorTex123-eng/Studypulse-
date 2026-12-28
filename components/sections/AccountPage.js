@@ -12,12 +12,15 @@ export default function AccountPage({
   hasLocalStudyData,
 }) {
   const profile = s.profile;
+  // A reset or confirmation link always wins over signed-in settings:
+  // opening the emailed link while signed in must land on that link's
+  // own step, never on Change password with a current-password field.
   const mode = accountPanelProps.verifyToken
     ? 'verify'
-    : profile?.account
-      ? 'settings'
-      : accountPanelProps.resetToken
-        ? 'reset'
+    : accountPanelProps.resetToken
+      ? 'reset'
+      : profile?.account
+        ? 'settings'
         : accountPanelProps.initialMode;
   const isUpgrade = Boolean(profile && !profile.account);
   const heading = mode === 'settings'
