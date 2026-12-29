@@ -133,6 +133,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
   const explainSeqRef = useRef(0);
   const practiceSeqRef = useRef(0);
   const actionBusyRef = useRef(new Set());
+  const heartbeatVersionRef = useRef(Date.now());
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -665,6 +666,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
           topic: clampText((circleData?.circle?.topic || stateRef.current.topic || '').trim(), TEXT_LIMITS.topic),
           progress: finishedRef.current ? 100 : inCircle ? progressRef.current : 0,
           checkin: clampText(stateRef.current.checkin, TEXT_LIMITS.checkin),
+          version: ++heartbeatVersionRef.current,
         });
         if (result?.stale) { clearStaleCircle(); return result; }
         if (result?.code && result.code !== stateRef.current.circleCode) up({ circleCode: result.code });
@@ -781,7 +783,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       pollIv = setInterval(() => circleCall('heartbeat'), 15000);
     };
     if (backendEnabled() && !backendDownRef.current) {
-      subscribeBackend('circles:getCircle', { code: s.circleCode }, (d) => {
+      subscribeBackend('circles:getCircle', { code: s.circleCode, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' }, (d) => {
         if (cancelled || !d) return;
         if (d.deleted || d.removed) {
           const notes = d.notifications || [];
@@ -1543,6 +1545,7 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       const serverQuestions = diagnosticQuestionsForServer(s.aiDiagnostic);
       const serverReport = diagnosticReportForServer(s.diagReport, s);
       const diagnosticArgs = {
+        clientSavedAt: savedAt,
         course: clampText(s.course, TEXT_LIMITS.course), topic: clampText(topic, TEXT_LIMITS.topic), customTopic: '', style: clampText(s.style, 60),
         confidence: clampNumber(s.confidence, 1, 5, 3), energy: clampNumber(s.energy, 1, 5, 3), sleep: clampNumber(s.sleep, 0, 24, 7), stress: clampNumber(s.stress, 1, 5, 3),
         timeAvailable: clampNumber(s.timeAvailable, 1, 720, 30), calendar: clampText(s.calendar, TEXT_LIMITS.calendar),
@@ -2024,9 +2027,6 @@ export default function StudyPulseApp({ section = 'landing', Page }) {
       } else {
         setSessionMode('solo'); sessionModeRef.current = 'solo';
         try { localStorage.removeItem(RUNTIME_KEY); } catch {}
-      }
-      if (completingCircle && s.joined && !backendSaved) {
-        await circleCall('message', { text: `${s.profile?.name || 'A student'} finished their session.`, kind: 'done' });
       }
       if (completingCircle) {
         const noticeState = { ...nextState, circleNotice: allFinished
