@@ -4,6 +4,7 @@ import aiHandler, {
   validateAiRequest, validateAiOutput, buildPrompt, modelChain,
   STUDYPULSE_DNA, _resetRateLimitForTests, _rateLimitKeyCountForTests,
   parseGeminiJson, credentialFrom, convexUrl, verifyCredential, clientIp,
+  DEFAULT_CONVEX_URL,
 } from '../api/ai.js';
 import {
   aiReady, materialExcerpt, materialExcerptForQuestion, requestAi,
@@ -230,13 +231,21 @@ test('invalid credential and unavailable auth check fail closed', async () => {
     assert.equal(res.body.code, 'auth-invalid');
     assert.equal(geminiCalled, false);
   });
-  // No env URL, a non-Convex URL, or a dead Convex all fail closed.
-  assert.equal(convexUrl({}), '');
+  // No env URL uses the same public deployment default as the
+  // frontend build (next.config.mjs). A set-but-invalid URL, a
+  // non-Convex URL, or a dead Convex all fail closed.
+  assert.equal(convexUrl({}), DEFAULT_CONVEX_URL);
+  assert.equal(DEFAULT_CONVEX_URL, 'https://lovely-platypus-943.eu-west-1.convex.cloud');
   assert.equal(convexUrl({ CONVEX_URL: 'https://example.com' }), '');
   assert.equal(convexUrl({ CONVEX_URL: 'https://x.convex.cloud/path' }), '');
   assert.equal(convexUrl({ NEXT_PUBLIC_CONVEX_URL: 'https://a.eu-west-1.convex.cloud' }), 'https://a.eu-west-1.convex.cloud');
-  const noEnv = await verifyCredential(CRED, async () => { throw new Error('must not fetch'); }, {});
-  assert.equal(noEnv.code, 'auth-unavailable');
+  const badEnv = await verifyCredential(CRED, async () => { throw new Error('must not fetch'); }, { CONVEX_URL: 'https://example.com' });
+  assert.equal(badEnv.code, 'auth-unavailable');
+  const defaultEnv = await verifyCredential(CRED, async (url) => {
+    assert.equal(String(url), `${DEFAULT_CONVEX_URL}/api/query`);
+    return convexOk();
+  }, {});
+  assert.equal(defaultEnv.ok, true);
   const dead = await verifyCredential(CRED, async () => { throw new Error('down'); }, CONVEX_ENV);
   assert.equal(dead.status, 503);
 });

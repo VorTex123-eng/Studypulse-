@@ -168,11 +168,13 @@ Consent, authorisation and privacy:
 - Consent alone is not authorisation. The client attaches the stored
   guest identity or account session credential from device storage, and
   `/api/ai` verifies it server-side by calling Convex
-  `study:getMyState` on the deployment URL from `CONVEX_URL` (falling
-  back to `NEXT_PUBLIC_CONVEX_URL`; only a `*.convex.cloud` origin is
-  accepted). No credential is a 401, an invalid or expired one is a
-  401, and an unreachable or unconfigured Convex check fails closed
-  with 503. Gemini is never called before verification passes. The
+  `study:getMyState` on the deployment URL from `CONVEX_URL` (then
+  `NEXT_PUBLIC_CONVEX_URL`, then the same public StudyPulse deployment
+  default `next.config.mjs` gives the frontend; only a
+  `*.convex.cloud` origin is accepted, and a set-but-invalid URL fails
+  closed instead of falling back). No credential is a 401, an invalid
+  or expired one is a 401, and an unreachable Convex check fails
+  closed with 503. Gemini is never called before verification passes. The
   returned state is discarded, never logged, returned or forwarded.
 - With consent on and the credential verified, the client sends a
   bounded excerpt (max 24,000 characters: start, middle and end) to
@@ -223,11 +225,12 @@ allows it and treat a blocked audit endpoint as unknown, not clean.
    wanted). Do not prefix it with `NEXT_PUBLIC_`. That would ship it to
    the browser.
 4. Add `CONVEX_URL` with the StudyPulse Convex deployment URL (the same
-   public URL as `NEXT_PUBLIC_CONVEX_URL`). `/api/ai` needs it at
+   public URL as `NEXT_PUBLIC_CONVEX_URL`). `/api/ai` reads it at
    runtime to verify guest/account credentials against
-   `study:getMyState`; the build-time defaults in `next.config.mjs` do
-   not reach the standalone function. Without it, AI fails closed with
-   `auth-unavailable`. Keep `NEXT_PUBLIC_CONVEX_URL` and
+   `study:getMyState`. If it is missing, the function defaults to the
+   current public StudyPulse deployment, matching `next.config.mjs`;
+   set it explicitly anyway so a future deployment move updates both
+   sides together. Keep `NEXT_PUBLIC_CONVEX_URL` and
    `NEXT_PUBLIC_STUDYPULSE_CONVEX_ENABLED=1` set for the frontend build
    too, so both sides point at the same deployment.
 5. Optional: add `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` to change

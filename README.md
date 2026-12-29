@@ -56,7 +56,7 @@ Environment variables (Vercel project settings, Production and Preview as needed
 | Variable | Where | Purpose |
 |---|---|---|
 | `GEMINI_API_KEY` | Vercel, server only | Gemini access for `/api/ai`. Never prefix with `NEXT_PUBLIC_`. |
-| `CONVEX_URL` | Vercel, server only | Convex deployment URL `/api/ai` verifies credentials against (`study:getMyState`). Same public deployment URL as below. |
+| `CONVEX_URL` | Vercel, server only | Convex deployment URL `/api/ai` verifies credentials against (`study:getMyState`). Same public deployment URL as below; if unset, `/api/ai` defaults to the current public StudyPulse deployment. |
 | `NEXT_PUBLIC_CONVEX_URL` | Vercel build | Convex URL inlined into the static frontend. Also accepted by `/api/ai` if `CONVEX_URL` is unset. |
 | `NEXT_PUBLIC_STUDYPULSE_CONVEX_ENABLED` | Vercel build | `1` enables the Convex frontend client. |
 | `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS` | Vercel, optional | Override the verified default model chain. |

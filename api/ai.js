@@ -5,7 +5,9 @@
 // Consent alone is not authorisation. Every request must also carry the
 // student's stored guest or account credential, which this function
 // verifies server-side against Convex `study:getMyState` (deployment URL
-// from CONVEX_URL, falling back to NEXT_PUBLIC_CONVEX_URL) before any
+// from CONVEX_URL, then NEXT_PUBLIC_CONVEX_URL, then the same public
+// StudyPulse deployment default next.config.mjs gives the frontend)
+// before any
 // material is forwarded to Gemini. The verified state response is
 // discarded: it is never returned, logged or sent to the provider.
 // Without a valid credential, a key, or valid provider output, the
@@ -95,9 +97,17 @@ export function credentialFrom(body) {
   return null;
 }
 
+// Public deployment URL, not a secret. This must match the frontend
+// default in next.config.mjs: the static export gets that default at
+// build time, but this standalone function only sees runtime env, so
+// without the same default a missing CONVEX_URL made every AI request
+// fail closed as auth-unavailable even for valid students. An env var
+// that is set but invalid still fails closed below instead of silently
+// falling back, so a misconfiguration cannot redirect credentials.
+export const DEFAULT_CONVEX_URL = 'https://lovely-platypus-943.eu-west-1.convex.cloud';
+
 export function convexUrl(env = process.env) {
-  const raw = String(env.CONVEX_URL || env.NEXT_PUBLIC_CONVEX_URL || '').trim();
-  if (!raw) return '';
+  const raw = String(env.CONVEX_URL || env.NEXT_PUBLIC_CONVEX_URL || DEFAULT_CONVEX_URL).trim();
   try {
     const url = new URL(raw);
     // Only a Convex deployment origin may receive credentials. This also
