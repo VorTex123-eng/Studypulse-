@@ -16,11 +16,11 @@ export default function ProgressPage({ s, topic, summary, scoreAfter, dailyProgr
           <div>
             <div className="page-eyebrow">Evidence</div>
             <h1>Progress</h1>
-            <p className="page-purpose">Progress that respects the human. Only finished sessions count here, and recovery is not treated as failure.</p>
+            <p className="page-purpose">This page tracks the sessions you finish. One missed day does not break your streak.</p>
             <div className="progress-headline">
               {summary.sessions === 0 ? <>Your first<br />finish starts here.</> : <>{summary.sessions} session{summary.sessions === 1 ? '' : 's'}.<br />{summary.streak}-day forgiving streak.</>}
             </div>
-            <p className="progress-hero-note">{summary.sessions === 0 ? 'No sessions yet. Finish one session and your progress will show here.' : 'Small sessions. Real people. Steady progress.'}</p>
+            <p className="progress-hero-note">{summary.sessions === 0 ? 'No sessions yet. Finish one session and your progress will show here.' : 'Your finished sessions will show up here.'}</p>
           </div>
           <div className="progress-chart-panel" aria-label="Recent study minutes">
             <div className="progress-chart-head"><span>Last 7 days</span><b>{recent.reduce((a, d) => a + (d.minutes || 0), 0)}m</b></div>
@@ -63,7 +63,7 @@ export default function ProgressPage({ s, topic, summary, scoreAfter, dailyProgr
 
         <div className="progress-lower-grid">
           <div className="card progress-trend-card">
-            <div className="kicker">Human trend</div>
+            <div className="kicker">Recent pattern</div>
             <h2>Energy vs stress</h2>
             {chartData.length === 0 ? (
               <p className="muted">Finish a session and your chart will show here.</p>

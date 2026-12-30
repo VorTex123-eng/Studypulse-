@@ -6,7 +6,7 @@ const ogImage = {
   url: 'https://studypulse-khaki.vercel.app/studypulse-og.png?v=forma2',
   width: 1200,
   height: 630,
-  alt: 'StudyPulse. Finish one real reading session, with an optional accountability circle.',
+  alt: 'StudyPulse. Plan a study session from your own material, then study alone or with a circle.',
 };
 export const metadata = {
   metadataBase: new URL('https://studypulse-khaki.vercel.app'),

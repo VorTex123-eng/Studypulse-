@@ -2,7 +2,7 @@
 
 Study alone is easy to quit. Finish in a circle.
 
-StudyPulse helps students plan a session that fits the day they are having, then study with a small circle that keeps them going. It looks at the topic, energy, sleep, stress and time available. It does not just throw more content at the student.
+StudyPulse lets a student add their own course material, check what they understand, and get a study session based on the time and energy they have that day. They can work alone or join a small circle with classmates.
 
 Built for Cosmo Hacks, College+ division. Solo entry by Eghosa.
 

@@ -7,9 +7,9 @@ import { accountHref } from '../../lib/accountRoute.js';
 // dedicated account.html page, like a real application.
 const SLIDES = [
   { src: '/images/study-8199602.jpg', tag: 'The problem', caption: 'Studying alone is easy to put off.', alt: 'Three students resting their heads by a stack of books in a library' },
-  { src: '/images/study-5940844.jpg', tag: 'The circle', caption: 'A small circle keeps you showing up.', alt: 'Five students talking around a table in a bright library' },
-  { src: '/images/study-6684551.jpg', tag: 'The session', caption: 'Short sessions. Clear focus. Real progress.', alt: 'Students working through notes together at a table' },
-  { src: '/images/study-7777667.jpg', tag: 'Recovery', caption: 'Rest is part of the plan, not a reward.', alt: 'Two students reading calmly at a round wooden table' },
+  { src: '/images/study-5940844.jpg', tag: 'The circle', caption: 'A few classmates can make it easier to start.', alt: 'Five students talking around a table in a bright library' },
+  { src: '/images/study-6684551.jpg', tag: 'The session', caption: 'Work through one topic at a time.', alt: 'Students working through notes together at a table' },
+  { src: '/images/study-7777667.jpg', tag: 'Recovery', caption: 'If you need a break, the plan makes room for it.', alt: 'Two students reading calmly at a round wooden table' },
 ];
 function LandingSlideshow() {
   const [slide, setSlide] = useState(0);
@@ -60,8 +60,8 @@ export default function LandingPage({ signInGuest, accountRoute }) {
           <div className="landing-copy">
             <div className="kicker landing-rise landing-rise-1"><span className="hl-dot" aria-hidden="true" />Welcome to StudyPulse</div>
             <h1><span className="landing-line landing-rise landing-rise-2">Study alone is easy to quit.</span><span className="hl landing-line landing-rise landing-rise-3">Finish in a circle.</span></h1>
-            <p className="lede landing-rise landing-rise-4">Most students do not fail because notes are missing. They fail because studying alone is lonely, plans ignore tired days, and nobody notices when they stop.</p>
-            <p className="lede landing-rise landing-rise-5">StudyPulse fixes that. A small circle of classmates, and one session you can actually finish. The Diagnostic is where you upload your school materials, so your plan is built from your real course, topic, energy and time.</p>
+            <p className="lede landing-rise landing-rise-4">Having notes is one thing. Sitting down to study them is another. It is easy to put it off when you are on your own, especially after a long day.</p>
+            <p className="lede landing-rise landing-rise-5">StudyPulse gives you a place to start: add the material for your course, set how much time and energy you have today, then work through a session. You can also invite classmates if studying with other people helps you stay at it.</p>
             <div className="hero-actions landing-rise landing-rise-6">
               <a className="btn lime hero-btn" href={accountHref({ mode: 'create', join: accountRoute?.join })}>Start free</a>
               <button className="btn ghost hero-btn" onClick={signInGuest}>Continue as guest</button>
@@ -73,7 +73,7 @@ export default function LandingPage({ signInGuest, accountRoute }) {
       </div>
 
       <section id="how">
-        <div className="section-no">How it works</div><h2 className="mega">Four steps, one finished session</h2>
+        <div className="section-no">How it works</div><h2 className="mega">From your notes to a finished session</h2>
         <div className="grid how-grid">
           <div className="card"><h3>Diagnostic / Upload materials</h3><p className="muted">Upload notes or past questions. Add your course, topic, energy and time. Find it in the side menu after sign-in.</p></div>
           <div className="card"><h3>Circle</h3><p className="muted">Create a room code or join with one. Two to five classmates, same topic. Check in, see who is here, start together.</p></div>
@@ -83,17 +83,17 @@ export default function LandingPage({ signInGuest, accountRoute }) {
       </section>
 
       <section id="features">
-        <div className="section-no">Why it works</div><h2 className="mega">Built for real student days</h2>
+        <div className="section-no">Why it works</div><h2 className="mega">A study plan that takes today into account</h2>
         <div className="grid">
-          <div className="card"><h3>A plan that fits today</h3><p className="muted">Low energy means a shorter, lighter session. High stress means a gentler one. The plan explains itself, so you can trust it.</p></div>
-          <div className="card"><h3>People who notice</h3><p className="muted">Presence, progress and gentle check-ins. It is harder to quietly disappear when your circle started with you.</p></div>
-          <div className="card"><h3>Recovery counts</h3><p className="muted">Sleep and stress change the plan. Rest blocks are scheduled, not earned. Burnout watch keeps the load honest.</p></div>
+          <div className="card"><h3>A plan that fits today</h3><p className="muted">If your energy is low, the plan gets shorter. If you are stressed or short on sleep, it reduces the load and leaves room for a break. You can see why it made those choices.</p></div>
+          <div className="card"><h3>People who notice</h3><p className="muted">You can see who has joined, how far people have got and whether they have checked in. It gives the group a reason to come back without forcing anyone to study together.</p></div>
+          <div className="card"><h3>Recovery counts</h3><p className="muted">Your sleep, stress and energy affect the session length. If the day looks rough, StudyPulse can add a break instead of pushing you through a long session.</p></div>
           <div className="card"><h3>Your own material</h3><p className="muted">In Diagnostic, paste notes or past questions, or upload a PDF, DOCX or TXT file. That is how StudyPulse learns what your lecturer actually set and what you need to fix first.</p></div>
         </div>
         <div className="card dark who-card">
           <div className="kicker" style={{ color: '#a7a7ae' }}>Who it is for</div>
           <h3 className="who-title">University students with big classes, small time and tired evenings.</h3>
-          <p style={{ color: '#c9c9cf' }}>If you keep planning four hour sessions and doing none, this is for you. If study groups keep dying after one week, this is for you. Start with one topic, one circle, one finished session.</p>
+          <p style={{ color: '#c9c9cf' }}>It may help if you keep making study plans that are too long to follow, or if your study group usually goes quiet after a few days. Start with a topic and a session you can manage. Invite people if you want to.</p>
           <a className="btn lime" href={accountHref({ mode: 'create', next: '/circle.html', join: accountRoute?.join })}>Create your circle</a>
         </div>
       </section>
